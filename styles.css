@@ -1,0 +1,419 @@
+/* Knowledge Flow · uses the active Obsidian theme for surfaces, type and accent */
+.view-content.knowledge-flow-content {
+  display: flex;
+  min-block-size: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.knowledge-flow {
+  --kf-gutter: clamp(14px, 4.5cqi, 36px);
+  --kf-column: calc(var(--file-line-width, 700px) + 2 * var(--kf-gutter));
+  --kf-edge: var(--background-modifier-border);
+  --kf-action-bg: var(--background-secondary);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--background-primary);
+  container-type: inline-size;
+  outline: none;
+}
+
+.knowledge-flow-header,
+.knowledge-flow-footer {
+  flex: none;
+}
+
+.knowledge-flow-header {
+  position: relative;
+  background: var(--background-primary);
+  border-block-end: 1px solid var(--kf-edge);
+}
+
+.knowledge-flow-toolbar,
+.knowledge-flow-note,
+.knowledge-flow-footer-inner {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: var(--kf-column);
+  margin-inline: auto;
+  padding-inline: var(--kf-gutter);
+}
+
+.knowledge-flow-toolbar,
+.knowledge-flow-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.knowledge-flow-toolbar {
+  justify-content: space-between;
+  padding-block: 7px;
+}
+
+.knowledge-flow-controls {
+  flex: none;
+}
+
+.knowledge-flow-toolbar .dropdown,
+.knowledge-flow-button {
+  min-block-size: 36px;
+  margin: 0;
+  border-radius: var(--radius-m, 8px);
+  white-space: nowrap;
+}
+
+.knowledge-flow-toolbar .dropdown {
+  max-inline-size: 48%;
+  border: 1px solid var(--kf-edge);
+  background-color: var(--background-primary);
+  box-shadow: none;
+  font-weight: var(--font-medium, 500);
+}
+
+.knowledge-flow-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-inline-size: 36px;
+  padding-inline: 10px;
+}
+
+.knowledge-flow-button:not(.mod-cta) {
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.knowledge-flow-button:not(.mod-cta):not(:disabled):hover,
+.knowledge-flow-button:not(.mod-cta):not(:disabled):active {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.knowledge-flow-button[data-preference="important"] {
+  color: var(--text-accent);
+}
+
+.knowledge-flow-button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.knowledge-flow-button:focus-visible,
+.knowledge-flow-toolbar .dropdown:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.knowledge-flow-button-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.knowledge-flow-button-icon svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.knowledge-flow-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+}
+
+.knowledge-flow-note {
+  padding-block: clamp(24px, 5cqi, 46px) clamp(36px, 8cqi, 72px);
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+  overflow-wrap: anywhere;
+}
+
+.knowledge-flow-metadata {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-block-end: 12px;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.knowledge-flow-path {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-flow-reason {
+  padding: 2px 8px;
+  border: 1px solid var(--kf-edge);
+  border-radius: var(--radius-m, 8px);
+  background: var(--kf-action-bg);
+  white-space: nowrap;
+}
+
+.knowledge-flow-reason:not([data-reason="random"]) {
+  color: var(--text-accent);
+}
+
+.knowledge-flow-note .knowledge-flow-title {
+  margin: 0 0 clamp(14px, 3cqi, 24px);
+  color: var(--text-normal);
+  font-family: var(--h1-font, var(--font-text));
+  font-size: clamp(1.65rem, 1.22rem + 2cqi, 2.45rem);
+  font-weight: var(--font-semibold, 600);
+  line-height: 1.17;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.knowledge-flow-note .markdown-rendered {
+  min-inline-size: 0;
+  line-height: var(--line-height-normal, 1.6);
+}
+
+.knowledge-flow-note img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+.knowledge-flow-note pre,
+.knowledge-flow-note :is(.table-wrapper, .el-table, .knowledge-flow-table) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.knowledge-flow-reading-progress,
+.knowledge-flow-coverage-progress {
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--interactive-accent);
+}
+
+.knowledge-flow-reading-progress {
+  position: absolute;
+  inset: auto 0 -1px;
+  max-inline-size: none;
+  block-size: 2px;
+  pointer-events: none;
+}
+
+.knowledge-flow-reading-progress[hidden],
+.knowledge-flow-footer[hidden] {
+  display: none;
+}
+
+.knowledge-flow-reading-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.knowledge-flow-reading-progress::-webkit-progress-value,
+.knowledge-flow-coverage-progress::-webkit-progress-value {
+  background: var(--interactive-accent);
+}
+
+.knowledge-flow-reading-progress::-moz-progress-bar,
+.knowledge-flow-coverage-progress::-moz-progress-bar {
+  background: var(--interactive-accent);
+}
+
+.knowledge-flow-status {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-block-size: 75%;
+  max-inline-size: 28rem;
+  margin-inline: auto;
+  padding: 24px var(--kf-gutter);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.knowledge-flow-status-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 46px;
+  block-size: 46px;
+  border: 1px solid var(--kf-edge);
+  border-radius: var(--radius-l, 12px);
+  background: var(--kf-action-bg);
+}
+
+.knowledge-flow-status p {
+  margin: 0;
+}
+
+.knowledge-flow-status-title {
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold, 600);
+}
+
+.knowledge-flow-status button {
+  min-block-size: 44px;
+  margin-block-start: 6px;
+}
+
+.knowledge-flow-footer {
+  border-block-start: 1px solid var(--kf-edge);
+  background: var(--kf-action-bg);
+}
+
+.knowledge-flow-footer-inner {
+  padding-block: 7px;
+  padding-block-end: max(7px, calc(var(--kf-status-overlap, 0px) + 5px));
+}
+
+.knowledge-flow-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 30rem;
+  margin-inline: auto;
+}
+
+.knowledge-flow-actions button {
+  min-inline-size: 0;
+}
+
+.knowledge-flow-actions .knowledge-flow-next {
+  flex-direction: row-reverse;
+}
+
+.knowledge-flow-handle {
+  display: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-align: center;
+  touch-action: none;
+  user-select: none;
+}
+
+@container (max-width: 360px) {
+  .knowledge-flow-toolbar,
+  .knowledge-flow-controls,
+  .knowledge-flow-actions {
+    gap: 5px;
+  }
+
+  .knowledge-flow-actions button {
+    padding-inline: 4px;
+  }
+}
+
+@media (pointer: coarse) {
+  .knowledge-flow-toolbar .dropdown,
+  .knowledge-flow-button {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .knowledge-flow-handle {
+    display: grid;
+    align-items: center;
+    min-block-size: 44px;
+  }
+
+  .knowledge-flow-footer-inner {
+    padding-block-end: max(3px, var(--safe-area-inset-bottom, 0px));
+  }
+}
+
+.is-mobile .knowledge-flow-toolbar .dropdown,
+.is-mobile .knowledge-flow-button {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+
+.is-mobile .knowledge-flow-handle {
+  display: grid;
+  align-items: center;
+  min-block-size: 44px;
+}
+
+.is-mobile .knowledge-flow-footer-inner {
+  padding-block-end: max(3px, var(--safe-area-inset-bottom, 0px));
+}
+
+.knowledge-flow-settings .knowledge-flow-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
+  gap: 14px;
+  margin-block: 6px 18px;
+  padding: 15px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+}
+
+.knowledge-flow-metrics dt,
+.knowledge-flow-settings .knowledge-flow-stat-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.knowledge-flow-metrics dd {
+  margin: 4px 0 0;
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold, 600);
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-flow-settings .knowledge-flow-coverage {
+  margin-block: 0 14px;
+}
+
+.knowledge-flow-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-flow-coverage-progress {
+  block-size: 5px;
+  margin-block-start: 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--background-modifier-border);
+}
+
+.knowledge-flow-coverage-progress::-webkit-progress-bar {
+  background: var(--background-modifier-border);
+}
+
+.knowledge-flow-weeks,
+.knowledge-flow-note-details {
+  list-style: none;
+  margin-block: 0 16px;
+  padding-inline-start: 0;
+}
+
+.knowledge-flow-weeks .knowledge-flow-stat-row,
+.knowledge-flow-note-details .knowledge-flow-stat-row {
+  padding-block: 7px;
+  border-block-end: 1px solid var(--background-modifier-border);
+}
+
+.knowledge-flow-note-details dd {
+  margin: 0;
+}

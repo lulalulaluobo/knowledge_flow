@@ -1,0 +1,6 @@
+node_modules/
+main.js
+.DS_Store
+.codex-attachments/
+test-vault/
+/CLAUDE.md
