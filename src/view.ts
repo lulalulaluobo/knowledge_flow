@@ -1,4 +1,4 @@
-import { Component, ItemView, MarkdownRenderer, Menu, Notice, Scope, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import { Component, ItemView, MarkdownRenderer, Menu, Notice, Platform, Scope, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import type KnowledgeFlowPlugin from "./main.ts";
 import type { NotePreference } from "./preferences.ts";
 import { ReadingOrder, swipeDirection } from "./reading-order.ts";
@@ -50,6 +50,8 @@ export class KnowledgeFlowView extends ItemView {
   private mode!: HTMLSelectElement;
   private feedback!: HTMLButtonElement;
   private feedbackIcon!: HTMLElement;
+  private fullscreenButton!: HTMLButtonElement;
+  private restoreControls!: HTMLButtonElement;
   private feedbackMenu?: Menu;
   private progress!: HTMLProgressElement;
   private footer!: HTMLElement;
@@ -62,6 +64,8 @@ export class KnowledgeFlowView extends ItemView {
   private session?: ReadingSession;
   private generation = 0;
   private opened = false;
+  private fullscreen = true;
+  private controlsHidden = false;
   private busy = false;
   private ready = false;
   private tracking = false;
@@ -73,6 +77,12 @@ export class KnowledgeFlowView extends ItemView {
     this.scope = new Scope(this.app.scope);
     this.scope.register([], "ArrowLeft", (event) => this.onArrow(event, -1));
     this.scope.register([], "ArrowRight", (event) => this.onArrow(event, 1));
+    this.scope.register([], "Escape", () => {
+      if (!this.getFullscreenDocument()) return true;
+      if (this.controlsHidden) this.showControls();
+      else this.toggleFullscreen();
+      return false;
+    });
   }
 
   getViewType(): string { return VIEW_TYPE; }
@@ -107,6 +117,9 @@ export class KnowledgeFlowView extends ItemView {
     this.feedback.setAttribute("aria-expanded", "false");
     this.updatePreference();
     listeners.registerDomEvent(this.feedback, "click", () => this.showFeedback());
+    this.fullscreenButton = readerButton(controls, "退出全屏", "minimize-2");
+    this.fullscreenButton.addClass("knowledge-flow-fullscreen-button");
+    listeners.registerDomEvent(this.fullscreenButton, "click", () => this.toggleFullscreen());
     this.progress = header.createEl("progress", {
       cls: "knowledge-flow-reading-progress",
       attr: { max: "100", "aria-label": "正文滚动进度" },
@@ -127,6 +140,10 @@ export class KnowledgeFlowView extends ItemView {
     this.next = readerButton(actions, "下一篇", "chevron-right", "下一篇");
     this.next.addClass("mod-cta", "knowledge-flow-next");
     const handle = footerInner.createDiv({ cls: "knowledge-flow-handle", text: "上滑下一篇 · 下滑上一篇" });
+    this.restoreControls = readerButton(this.reader, "显示阅读工具栏", "ellipsis");
+    this.restoreControls.addClass("knowledge-flow-restore-controls");
+    listeners.registerDomEvent(this.restoreControls, "click", () => this.showControls());
+    this.updateFullscreen();
     const statusBar = this.doc.querySelector(".status-bar");
     if (statusBar) {
       const observer = new ResizeObserver(() => {
@@ -144,7 +161,10 @@ export class KnowledgeFlowView extends ItemView {
     listeners.registerDomEvent(this.previous, "click", () => this.navigate(-1));
     listeners.registerDomEvent(this.next, "click", () => this.navigate(1));
     listeners.registerDomEvent(this.original, "click", () => this.openOriginal());
-    listeners.registerDomEvent(this.body, "click", (event) => this.openInternalLink(event));
+    listeners.registerDomEvent(this.body, "click", (event) => {
+      this.openInternalLink(event);
+      this.toggleControlsOnTap(event);
+    });
     for (const event of ["pointerdown", "pointermove", "touchstart", "touchmove", "keydown"] as const) {
       listeners.registerDomEvent(this.reader, event, () => this.activity(), { passive: true });
     }
@@ -169,6 +189,7 @@ export class KnowledgeFlowView extends ItemView {
     this.plugin.views.add(this);
     this.register(() => this.closeReader());
     this.refreshLibrary();
+    this.plugin.syncFullscreen();
   }
 
   async onClose(): Promise<void> {
@@ -183,10 +204,57 @@ export class KnowledgeFlowView extends ItemView {
     this.listeners = undefined;
     this.plugin.views.delete(this);
     this.contentEl.empty();
+    this.plugin.syncFullscreen();
   }
 
   focusReader(): void {
     this.reader?.focus({ preventScroll: true });
+  }
+
+  getFullscreenDocument(): Document | undefined {
+    if (!this.opened || !this.reader.isConnected || !this.fullscreen || !this.isMobile()) return;
+    return this.doc;
+  }
+
+  private isMobile(): boolean {
+    return Platform.isMobile || this.doc.body.classList.contains("is-mobile");
+  }
+
+  private toggleFullscreen(): void {
+    if (!this.isMobile()) return;
+    this.fullscreen = !this.fullscreen;
+    this.controlsHidden = false;
+    this.updateFullscreen();
+    this.plugin.syncFullscreen();
+  }
+
+  private updateFullscreen(): void {
+    this.reader.toggleClass("knowledge-flow-is-fullscreen", this.fullscreen);
+    this.reader.toggleClass("knowledge-flow-controls-hidden", this.controlsHidden);
+    const label = this.fullscreen ? "退出全屏" : "全屏阅读";
+    this.fullscreenButton.setAttribute("aria-label", label);
+    this.fullscreenButton.title = label;
+    setIcon(this.fullscreenButton.firstElementChild as HTMLElement, this.fullscreen ? "minimize-2" : "maximize-2");
+    this.restoreControls.hidden = !this.controlsHidden;
+  }
+
+  private showControls(): void {
+    this.controlsHidden = false;
+    this.updateFullscreen();
+    this.fullscreenButton.focus({ preventScroll: true });
+  }
+
+  private toggleControlsOnTap(event: MouseEvent): void {
+    if (event.defaultPrevented || event.detail === 0 || !this.ready || !this.getFullscreenDocument()) return;
+    const target = event.target;
+    if (target instanceof this.doc.defaultView!.Element
+      && target.closest(INTERACTIVE + ", pre, table, .callout-title")) return;
+    if (this.doc.getSelection()?.isCollapsed === false) return;
+    const bounds = this.body.getBoundingClientRect();
+    const fromTop = event.clientY - bounds.top;
+    if (fromTop < bounds.height * 0.2 || fromTop > bounds.height * 0.8) return;
+    this.controlsHidden = !this.controlsHidden;
+    this.updateFullscreen();
   }
 
   updateMode(): void {

@@ -10,7 +10,7 @@ Obsidian 插件。选择资料库后，知识流一次展示一篇笔记，让�
 
 1. 在 Obsidian 的「第三方插件」中安装并启用 [BRAT](https://community.obsidian.md/plugins/obsidian42-brat)。
 2. 打开命令面板，运行 **BRAT: Add a beta plugin for testing**。
-3. 输入仓库地址 `https://github.com/lulalulaluobo/knowledge_flow`。版本选择 **Latest**，或者指定发布标签 `0.3.1` 固定版本。
+3. 输入仓库地址 `https://github.com/lulalulaluobo/knowledge_flow`。版本选择 **Latest**，或者指定发布标签 `0.3.2` 固定版本。
 4. 安装后，在「第三方插件」中确认 **Knowledge Flow** 已启用。
 
 ### 手动安装
@@ -22,6 +22,11 @@ Obsidian 插件。选择资料库后，知识流一次展示一篇笔记，让�
 1. 在插件设置里添加一个或多个资料库文件夹。
 2. 点击侧栏书本图标，或运行 `Open Knowledge Flow`。
 3. 在顶部切换「随机」「关联漫游」「个人推荐」。用底部按钮翻页，手机也可以在底部滑动区上下滑动。
+
+## v0.3.2 移动端全屏
+
+- 手机上打开知识流时，默认收起 Obsidian 的标题栏和浮动底栏。点击右上角的「退出全屏」可恢复，离开知识流也会恢复。
+- 全屏时，轻点正文中央可收起阅读工具栏。再次轻点正文，或点击右下角的「显示阅读工具栏」，即可找回翻页按钮和退出入口。
 
 ## v0.3.1 阅读界面
 
@@ -80,6 +85,10 @@ npm run build
 需求和完整验收单见 [Knowledge-Flow-PRD.md](Knowledge-Flow-PRD.md)。
 
 ## 验证结果
+
+### v0.3.2
+
+- 在 Android 模拟器的 Obsidian 1.15.1 中验证了默认全屏、轻点正文隐藏工具栏、边界滑动翻页、退出全屏，以及打开原文和禁用插件后恢复原生导航。
 
 ### v0.3.1
 

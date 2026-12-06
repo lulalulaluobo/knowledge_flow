@@ -18,6 +18,7 @@
   min-block-size: 0;
   background: var(--background-primary);
   container-type: inline-size;
+  position: relative;
   outline: none;
 }
 
@@ -348,7 +349,54 @@
 }
 
 .is-mobile .knowledge-flow-footer-inner {
-  padding-block-end: max(3px, var(--safe-area-inset-bottom, 0px));
+  padding-block-end: calc(var(--navbar-height, 52px) + var(--navbar-bottom-offset, 0px) + 8px);
+}
+
+.knowledge-flow .knowledge-flow-fullscreen-button,
+.knowledge-flow .knowledge-flow-restore-controls {
+  display: none;
+}
+
+body.is-mobile.knowledge-flow-fullscreen :is(.mobile-navbar, .mobile-toolbar),
+body.is-mobile.knowledge-flow-fullscreen .workspace-leaf-content[data-type="knowledge-flow"] > .view-header {
+  display: none !important;
+}
+
+body.is-mobile.knowledge-flow-fullscreen .workspace-leaf-content[data-type="knowledge-flow"] > .view-content.knowledge-flow-content {
+  flex: 1 1 auto;
+  margin-block-start: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+}
+
+.is-mobile .knowledge-flow-is-fullscreen .knowledge-flow-footer-inner {
+  padding-block-end: max(6px, var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+}
+
+.is-mobile .knowledge-flow-toolbar .knowledge-flow-fullscreen-button {
+  display: inline-flex;
+}
+
+.is-mobile .knowledge-flow-is-fullscreen.knowledge-flow-controls-hidden .knowledge-flow-header {
+  position: absolute;
+  inset: 0 0 auto;
+  border: 0;
+}
+
+.is-mobile .knowledge-flow-is-fullscreen.knowledge-flow-controls-hidden :is(.knowledge-flow-toolbar, .knowledge-flow-footer) {
+  display: none;
+}
+
+.is-mobile .knowledge-flow-is-fullscreen.knowledge-flow-controls-hidden .knowledge-flow-restore-controls:not([hidden]) {
+  display: inline-flex;
+  position: absolute;
+  inset-inline-end: 10px;
+  inset-block-end: max(10px, var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  z-index: 1;
+  border: 1px solid var(--kf-edge);
+  background: var(--background-primary);
+}
+
+.is-mobile .knowledge-flow-is-fullscreen.knowledge-flow-controls-hidden .knowledge-flow-note {
+  padding-block-end: calc(60px + env(safe-area-inset-bottom, 0px));
 }
 
 .knowledge-flow-settings .knowledge-flow-metrics {

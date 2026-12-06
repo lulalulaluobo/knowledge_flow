@@ -15,6 +15,8 @@ export default class KnowledgeFlowPlugin extends Plugin {
   private linksChangedPaths = false;
   private refreshTimer?: number;
   private opening?: Promise<void>;
+  private fullscreenDocument?: Document;
+  private unloading = false;
   private saveFailed = false;
 
   async onload(): Promise<void> {
@@ -60,6 +62,8 @@ export default class KnowledgeFlowPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.unloading = true;
+    this.syncFullscreen();
     for (const view of this.views) view.settle();
     this.flush();
   }
@@ -161,7 +165,17 @@ export default class KnowledgeFlowPlugin extends Plugin {
   }
 
   private syncViews(): void {
+    this.syncFullscreen();
     for (const view of this.views) view.syncVisibility();
+  }
+
+  syncFullscreen(): void {
+    const view = this.unloading ? null : this.app.workspace.getActiveViewOfType(KnowledgeFlowView);
+    const doc = view?.getFullscreenDocument();
+    if (doc === this.fullscreenDocument) return;
+    this.fullscreenDocument?.body.classList.remove("knowledge-flow-fullscreen");
+    this.fullscreenDocument = doc;
+    doc?.body.classList.add("knowledge-flow-fullscreen");
   }
 
   private openFeed(): void {
@@ -179,6 +193,8 @@ export default class KnowledgeFlowPlugin extends Plugin {
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
     await this.app.workspace.revealLeaf(leaf);
+    this.app.workspace.setActiveLeaf(leaf);
     if (leaf.view instanceof KnowledgeFlowView) leaf.view.focusReader();
+    this.syncFullscreen();
   }
 }
