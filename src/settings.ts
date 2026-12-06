@@ -87,6 +87,10 @@ export class KnowledgeFlowSettings extends PluginSettingTab {
     containerEl.empty();
     containerEl.addClass("knowledge-flow-settings");
     renderLibrary(containerEl, this.plugin, () => this.display());
+    new Setting(containerEl).setName("按卡片阅读")
+      .setDesc("按一级、二级标题、顶格 callout 和分隔线把笔记拆成卡片，一屏一张。关闭后整篇显示。")
+      .addToggle((toggle) => toggle.setValue(this.plugin.store.splitCards)
+        .onChange((value) => this.plugin.setSplitCards(value)));
     this.renderWeights(containerEl);
     const files = [...this.plugin.library()];
     const notes = this.plugin.store.notes;

@@ -95,13 +95,23 @@ export default class KnowledgeFlowPlugin extends Plugin {
 
   setWeights(weights: Readonly<Weights>): void {
     this.store.setWeights(weights);
+    for (const view of this.views) view.invalidateQueue();
+    this.flush();
+  }
+
+  setSplitCards(value: boolean): void {
+    this.store.setSplitCards(value);
+    for (const view of this.views) view.reloadCards();
     this.flush();
   }
 
   setPreference(file: TFile, preference: NotePreference): void {
     if (!this.isEligible(file)) return;
     this.store.setPreference(file.path, preference);
-    for (const view of this.views) view.updatePreference();
+    for (const view of this.views) {
+      view.updatePreference();
+      view.invalidateQueue();
+    }
     this.flush();
   }
 

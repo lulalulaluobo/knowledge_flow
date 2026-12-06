@@ -80,6 +80,7 @@ export class Store {
   folders: string[] = [];
   mode: ReadingMode = "random";
   weights: Readonly<Weights> = { ...DEFAULT_WEIGHTS };
+  splitCards = true;
   readOnly = false;
   private revision = 0;
   private savedRevision = 0;
@@ -115,6 +116,7 @@ export class Store {
       this.folders = [...new Set<string>(folders)];
       this.mode = settings.mode === "related" || settings.mode === "mixed" ? settings.mode : "random";
       this.weights = validatedWeights(settings.weights);
+      this.splitCards = settings.splitCards !== false;
       for (const [path, record] of notes) this.notes.set(path, record);
       this.archived.push(...records);
       if (migrate) this.changed();
@@ -132,6 +134,12 @@ export class Store {
   setMode(mode: ReadingMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
+    this.changed();
+  }
+
+  setSplitCards(value: boolean): void {
+    if (this.splitCards === value) return;
+    this.splitCards = value;
     this.changed();
   }
 
@@ -206,7 +214,7 @@ export class Store {
       for (const { record } of this.archived) prune(record.daily);
       const snapshot = structuredClone({
         schemaVersion: VERSION,
-        settings: { folders: this.folders, mode: this.mode, weights: this.weights },
+        settings: { folders: this.folders, mode: this.mode, weights: this.weights, splitCards: this.splitCards },
         notes: Object.fromEntries([...this.notes].map(([path, record]) => [path, record.stats])),
         daily: Object.fromEntries([...this.notes].map(([path, record]) => [path, record.daily])),
         archived: this.archived,

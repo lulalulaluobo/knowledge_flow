@@ -48,3 +48,23 @@ test("只接受从正文边界开始的明确纵向手势", () => {
   assert.equal(swipeDirection(100, 80, true, true), null);
   assert.equal(swipeDirection(0, 30, true, true), null);
 });
+
+test("peek 预先确定下一篇，move(1) 沿用同一结果，取消队列不污染未读池", () => {
+  const files = new Set(["A", "B", "C"]);
+  const order = new ReadingOrder<string>(() => 0);
+  assert.equal(order.move(1, files), "A");
+
+  const peeked = order.peek(files);
+  assert.equal(peeked?.item, "B");
+  assert.equal(order.peek(files)?.item, "B");
+  // 清除队列后再次抽取，B 不应被提前消耗掉。
+  order.clearQueue();
+  assert.equal(order.move(1, files), "B");
+
+  const next = order.peek(files);
+  assert.equal(next?.item, "C");
+  assert.equal(order.move(1, files), "C");
+  // 回退后再前进，peek 直接命中既有历史。
+  assert.equal(order.move(-1, files), "B");
+  assert.equal(order.peek(files)?.item, "C");
+});

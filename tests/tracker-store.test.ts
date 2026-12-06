@@ -107,4 +107,19 @@ test("v0.1 数据继续使用随机模式，v0.2 保存并恢复阅读模式", a
   restarted.load(snapshot);
   assert.equal(restarted.mode, "related");
   assert.deepEqual(restarted.folders, ["A"]);
+  assert.equal(restarted.splitCards, true);
+});
+
+test("旧版数据默认开启按卡片阅读，关闭后可持久化恢复", async () => {
+  let snapshot: unknown;
+  const store = new Store(async (data) => { snapshot = data; });
+  store.load({ schemaVersion: 2, settings: { folders: ["A"], mode: "mixed" }, notes: {} });
+  assert.equal(store.splitCards, true);
+
+  store.setSplitCards(false);
+  await store.flush();
+
+  const restarted = new Store(async () => {});
+  restarted.load(snapshot);
+  assert.equal(restarted.splitCards, false);
 });
