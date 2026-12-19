@@ -1,5 +1,7 @@
-import { Component, ItemView, MarkdownRenderer, Menu, Notice, Platform, Scope, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import { Component, ItemView, MarkdownRenderer, Menu, Notice, Platform, Scope, parseFrontMatterTags, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import { splitCards, type Card } from "./cards.ts";
+import { englishPages, type EnglishPage } from "./english.ts";
+import { renderEnglishPage } from "./english-view.ts";
 import type KnowledgeFlowPlugin from "./main.ts";
 import type { NotePreference } from "./preferences.ts";
 import { ReadingOrder, swipeDirection } from "./reading-order.ts";
@@ -53,6 +55,7 @@ interface Slide {
   split: boolean;
   index: number;
   cards: readonly Card[];
+  pages?: EnglishPage[];
   el: HTMLElement;
   article: HTMLElement;
   path: HTMLElement;
@@ -78,6 +81,8 @@ export class KnowledgeFlowView extends ItemView {
   private next!: HTMLButtonElement;
   private skip!: HTMLButtonElement;
   private original!: HTMLButtonElement;
+  private directory!: HTMLButtonElement;
+  private studyBar!: HTMLElement;
   private handle!: HTMLElement;
   private note?: TFile;
   private reasonValue: RecommendationReason = "random";
@@ -152,6 +157,18 @@ export class KnowledgeFlowView extends ItemView {
     this.fullscreenButton = readerButton(controls, "退出全屏", "minimize-2");
     this.fullscreenButton.addClass("knowledge-flow-fullscreen-button");
     listeners.registerDomEvent(this.fullscreenButton, "click", () => this.toggleFullscreen());
+    const study = this.studyBar = header.createDiv({ cls: "knowledge-flow-toolbar kf-studybar" });
+    const contents = readerButton(study, "卡片目录", "layers", "英语口语");
+    const font = study.createEl("button", { cls: "knowledge-flow-button kf-font", text: "Aa",
+      attr: { type: "button", "aria-label": "放大字号", "aria-pressed": "false" } });
+    const source = readerButton(study, "打开原文", "file-text");
+    const more = readerButton(study, "阅读设置与推荐反馈", "ellipsis");
+    listeners.registerDomEvent(contents, "click", () => this.studyMenu(contents, true));
+    listeners.registerDomEvent(source, "click", () => this.openOriginal());
+    listeners.registerDomEvent(more, "click", () => this.studyMenu(more, false));
+    listeners.registerDomEvent(font, "click", () => {
+      font.setAttribute("aria-pressed", String(this.reader.classList.toggle("kf-large")));
+    });
     this.progress = header.createEl("progress", {
       cls: "knowledge-flow-reading-progress",
       attr: { max: "100", "aria-label": "正文滚动进度" },
@@ -164,8 +181,12 @@ export class KnowledgeFlowView extends ItemView {
     const actions = footerInner.createDiv({ cls: "knowledge-flow-actions" });
     this.previous = readerButton(actions, "上一张", "chevron-left", "上一张");
     this.original = readerButton(actions, "打开原文", "external-link", "原文");
+    this.original.addClass("knowledge-flow-original");
     this.skip = readerButton(actions, "跳过本篇", "chevrons-right");
     this.skip.addClass("knowledge-flow-skip");
+    this.directory = actions.createEl("button", { cls: "knowledge-flow-button kf-directory",
+      attr: { type: "button", "aria-label": "卡片目录" } });
+    listeners.registerDomEvent(this.directory, "click", () => this.studyMenu(this.directory, true));
     this.next = readerButton(actions, "下一张", "chevron-right", "下一张");
     this.next.addClass("mod-cta", "knowledge-flow-next");
     const handle = this.handle = footerInner.createDiv({ cls: "knowledge-flow-handle", text: "上滑下一张 · 下滑上一张" });
@@ -187,7 +208,10 @@ export class KnowledgeFlowView extends ItemView {
       listeners.register(() => observer.disconnect());
     }
 
-    listeners.registerDomEvent(this.previous, "click", () => this.navigate(-1));
+    listeners.registerDomEvent(this.previous, "click", () => {
+      if (this.previous.hasAttribute("data-directory")) this.studyMenu(this.previous, true);
+      else this.navigate(-1);
+    });
     listeners.registerDomEvent(this.next, "click", () => this.navigate(1));
     listeners.registerDomEvent(this.skip, "click", () => this.navigateNote(1));
     listeners.registerDomEvent(this.original, "click", () => this.openOriginal());
@@ -273,7 +297,7 @@ export class KnowledgeFlowView extends ItemView {
   private showControls(): void {
     this.controlsHidden = false;
     this.updateFullscreen();
-    this.fullscreenButton.focus({ preventScroll: true });
+    (this.slide?.pages ? this.directory : this.fullscreenButton).focus({ preventScroll: true });
   }
 
   private toggleControlsOnTap(event: MouseEvent): void {
@@ -320,19 +344,54 @@ export class KnowledgeFlowView extends ItemView {
     this.feedback.setAttribute("aria-label", label);
   }
 
-  private showFeedback(): void {
-    const file = this.note;
-    if (!file || !this.ready) return;
-    const current = this.plugin.store.notes.get(file.path)?.stats.preference ?? "normal";
+  private studyMenu(anchor: HTMLElement, contents: boolean): void {
+    const slide = this.slide;
+    if (!slide?.pages || !this.ready || this.busy) return;
     this.feedbackMenu?.hide();
     const menu = this.feedbackMenu = new Menu().setUseNativeMenu(false);
+    if (contents) {
+      slide.pages.forEach((page, index) => {
+        menu.addItem(item => item.setTitle(page.title.replaceAll("`", "")).setChecked(index === slide.index)
+          .onClick(() => {
+            if (this.slide !== slide || this.busy || index === slide.index) return;
+            void this.show(slide.file, this.reasonValue, index, index < slide.index ? -1 : 1, false);
+          }));
+      });
+    } else {
+      menu.addItem(item => item.setTitle(slide.path.textContent + " · " + REASON_LABELS[this.reasonValue]).setDisabled(true));
+      menu.addItem(item => item.setTitle("跳过本篇").setIcon("chevrons-right").onClick(() => this.navigateNote(1)));
+      menu.addItem(item => item.setTitle("资料库").setIcon("folder-open").onClick(() => this.plugin.configureLibrary()));
+      if (this.isMobile()) menu.addItem(item => item.setTitle(this.fullscreenButton.title)
+        .setIcon(this.fullscreen ? "minimize-2" : "maximize-2").onClick(() => this.toggleFullscreen()));
+      menu.addSeparator();
+      for (const mode of ["random", "related", "mixed"] as const) {
+        menu.addItem(item => item.setTitle(this.mode.querySelector(`option[value="${mode}"]`)!.textContent!)
+          .setChecked(this.plugin.store.mode === mode).onClick(() => this.plugin.setMode(mode)));
+      }
+      menu.addSeparator();
+      this.addFeedbackItems(menu, slide.file);
+    }
+    menu.onHide(() => { if (this.feedbackMenu === menu) this.feedbackMenu = undefined; });
+    const bounds = anchor.getBoundingClientRect();
+    menu.showAtPosition({ x: bounds.left, y: bounds.bottom }, this.doc);
+  }
+
+  private addFeedbackItems(menu: Menu, file: TFile): void {
+    const current = this.plugin.store.notes.get(file.path)?.stats.preference ?? "normal";
     for (const preference of ["normal", "important", "less"] as const) {
-      const { label, icon } = FEEDBACK[preference];
-      menu.addItem((item) => item.setTitle(label).setIcon(icon).setChecked(preference === current)
+      menu.addItem((item) => item.setTitle(FEEDBACK[preference].label).setIcon(FEEDBACK[preference].icon).setChecked(preference === current)
         .onClick(() => {
           if (this.note === file && this.ready) this.plugin.setPreference(file, preference);
         }));
     }
+  }
+
+  private showFeedback(): void {
+    const file = this.note;
+    if (!file || !this.ready) return;
+    this.feedbackMenu?.hide();
+    const menu = this.feedbackMenu = new Menu().setUseNativeMenu(false);
+    this.addFeedbackItems(menu, file);
     menu.onHide(() => {
       if (this.feedbackMenu === menu) this.feedbackMenu = undefined;
       this.feedback.setAttribute("aria-expanded", "false");
@@ -571,6 +630,15 @@ export class KnowledgeFlowView extends ItemView {
     const slide: Slide = { file, mtime, split, index, cards, el, article, path, reason, component };
     this.addChild(component);
     try {
+      const tags = parseFrontMatterTags(this.app.metadataCache.getFileCache(file)?.frontmatter ?? null);
+      if (isCard && tags?.includes("#english/card")) {
+        slide.pages = englishPages(cards);
+        const page = slide.pages?.[index];
+        if (page) {
+          await renderEnglishPage(this.app, file, page, article, component);
+          return slide;
+        }
+      }
       const content = this.doc.createElement("div");
       content.className = "markdown-rendered";
       await MarkdownRenderer.render(this.app, card.markdown, content, file.path, component);
@@ -752,12 +820,23 @@ export class KnowledgeFlowView extends ItemView {
     const slide = this.slide && this.note === this.slide.file ? this.slide : undefined;
     const hasPreviousCard = !!slide && slide.index > 0;
     const hasNextCard = !!slide && slide.index + 1 < slide.cards.length;
-    this.previous.disabled = this.busy || (!hasPreviousCard && !this.order.canGoBack(files));
+    const english = !!slide?.pages;
+    this.reader.toggleClass("kf-english", english);
+    this.studyBar.inert = this.busy;
+    this.directory.disabled = this.busy;
+    if (slide && english) {
+      const count = String(slide.index + 1).padStart(2, "0") + " / " + String(slide.cards.length).padStart(2, "0");
+      this.directory.setText(count);
+      this.directory.setAttribute("aria-label", "卡片目录 " + count);
+    }
+    const first = !hasPreviousCard && !this.order.canGoBack(files);
+    this.previous.toggleAttribute("data-directory", english && first);
+    this.previous.disabled = this.busy || (first && !english);
     this.next.disabled = this.busy || files.size === 0;
     this.skip.disabled = this.busy || !hasNextCard;
     this.original.disabled = this.busy || !this.note || !this.plugin.isEligible(this.note);
-    this.setButtonText(this.previous, hasPreviousCard ? "上一张" : "上一篇");
-    this.setButtonText(this.next, hasNextCard ? "下一张" : "下一篇");
+    this.setButtonText(this.previous, hasPreviousCard ? "上一张" : english && first ? "目录" : "上一篇");
+    this.setButtonText(this.next, slide?.pages?.[slide.index]?.kind === "quiz" ? "核对答案" : hasNextCard ? "下一张" : "下一篇");
     this.handle.setText(`${hasNextCard ? "上滑下一张" : "上滑下一篇"} · ${hasPreviousCard ? "下滑上一张" : "下滑上一篇"}`);
     this.footer.hidden = files.size === 0;
     this.body.setAttribute("aria-busy", String(this.busy));
@@ -824,9 +903,13 @@ export class KnowledgeFlowView extends ItemView {
       this.navigateNote(direction);
       return false;
     }
-    if (direction === -1 ? this.previous.disabled : this.next.disabled) return true;
+    if (direction === -1 ? !this.canNavigateBack : this.next.disabled) return true;
     this.navigate(direction);
     return false;
+  }
+
+  private get canNavigateBack(): boolean {
+    return !this.previous.disabled && !this.previous.hasAttribute("data-directory");
   }
 
   private bindGesture(listeners: Component, element: HTMLElement, handle: boolean): void {
@@ -867,7 +950,7 @@ export class KnowledgeFlowView extends ItemView {
         if (this.slide && !this.activeTransition) {
           const canMove = dy < 0
             ? (!this.next.disabled && gesture.atBottom)
-            : (!this.previous.disabled && gesture.atTop);
+            : (this.canNavigateBack && gesture.atTop);
           const offset = canMove
             ? Math.max(-140, Math.min(140, dy * 0.45))
             : Math.sign(dy) * Math.min(36, Math.abs(dy) * 0.15);
@@ -892,7 +975,7 @@ export class KnowledgeFlowView extends ItemView {
       }
       const dx = Math.max(start.maxHorizontal, Math.abs(touch.clientX - start.x));
       const direction = swipeDirection(dx, touch.clientY - start.y, start.atTop, start.atBottom);
-      const canMove = direction === 1 ? !this.next.disabled : direction === -1 ? !this.previous.disabled : false;
+      const canMove = direction === 1 ? !this.next.disabled : direction === -1 ? this.canNavigateBack : false;
       if (direction && canMove) {
         this.navigate(direction, start.dragging ? start.offset : 0);
       } else if (start.dragging && this.slide) {
