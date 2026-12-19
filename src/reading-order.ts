@@ -79,6 +79,15 @@ export class ReadingOrder<T> {
     this.queued = undefined;
   }
 
+  select(item: T): void {
+    this.clearQueue();
+    if (this.history[this.cursor]?.item === item) return;
+    this.history.splice(this.cursor + 1);
+    this.history.push({ item, reason: "direct" });
+    this.cursor = this.history.length - 1;
+    this.seen.add(item);
+  }
+
   private upcoming(
     eligible: ReadonlySet<T>,
     recommend?: (context: RecommendationContext<T>) => Recommendation<T> | undefined,

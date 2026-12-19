@@ -566,8 +566,125 @@ body.is-mobile.knowledge-flow-fullscreen .workspace-leaf-content[data-type="know
   margin: 0;
 }
 
+/* 主题筛选与管理卡，颜色跟随 Obsidian 的亮暗模式。 */
+.kf-topics:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  max-inline-size: var(--kf-column);
+  margin-inline: auto;
+  padding: 7px var(--kf-gutter) 3px;
+}
+.kf-topics .dropdown {
+  min-inline-size: 0;
+  flex: 1 1 auto;
+  text-overflow: ellipsis;
+  max-inline-size: 100%;
+  min-block-size: 34px;
+}
+.kf-topics .dropdown:nth-child(2) { flex: 0 1 7.2rem; }
+.kf-topics .knowledge-flow-button { flex: none; padding-inline: 7px; font-size: var(--font-ui-small); }
+.kf-topics [hidden], .kf-topics[hidden],
+.knowledge-flow-controls-hidden .kf-topics { display: none; }
+.kf-management {
+  --kf-column: min(100%, calc(39rem + 2 * var(--kf-gutter)));
+  --kf-accent: #11695e;
+  --kf-tint: #eaf5ef;
+  --kf-answer: #945019;
+  --kf-answer-bg: #fcf2df;
+}
+.theme-dark .kf-management {
+  --kf-accent: #8ddacb;
+  --kf-tint: #1d3936;
+  --kf-answer: #f3ca89;
+  --kf-answer-bg: #372f24;
+}
+.kf-management .knowledge-flow-slide { scrollbar-gutter: auto; }
+.kf-management .knowledge-flow-actions .knowledge-flow-original { flex: none; }
+.kf-management .knowledge-flow-original .knowledge-flow-button-text { display: none; }
+.kf-management .knowledge-flow-actions button { min-block-size: 40px; }
+.kf-management .knowledge-flow-actions .knowledge-flow-next {
+  background: var(--kf-accent);
+  color: var(--background-primary);
+  font-weight: 600;
+}
+.kf-management .knowledge-flow-actions .knowledge-flow-next:hover { filter: brightness(.92); }
+.kf-management .knowledge-flow-actions .kf-directory {
+  font-variant-numeric: tabular-nums;
+  color: var(--kf-accent);
+  font-size: var(--font-ui-small);
+  padding-inline: 4px;
+}
+.kf-management-note.knowledge-flow-card {
+  padding-block: clamp(16px,4cqi,32px) clamp(26px,6cqi,50px);
+  line-height: 1.8;
+}
+.kf-management-note .knowledge-flow-segments span[data-active] { background: var(--kf-accent); }
+.kf-management-note .knowledge-flow-metadata { gap: 4px 10px; margin-block-end: 1em; }
+.kf-management-note .knowledge-flow-path { color: var(--kf-accent); font-weight: 600; }
+.kf-management-note .knowledge-flow-title {
+  line-height: 1.35;
+  font-size: clamp(1.35rem, 1.05rem + 1.7cqi, 1.95rem);
+  margin-block-end: .35em;
+}
+.kf-management-note.knowledge-flow-card .markdown-rendered > h2 {
+  font-size: .88em;
+  color: var(--kf-accent);
+  margin-block: 0 1.25em;
+  letter-spacing: .035em;
+}
+.kf-management-note .markdown-rendered :is(p,li) {
+  line-height: 1.8;
+  text-wrap: pretty;
+  font-variant-numeric: tabular-nums;
+}
+.kf-management-note .markdown-rendered p { margin-block: .85em; }
+.kf-management-note .markdown-rendered :is(ol,ul) { padding-inline-start: 1.5em; }
+.kf-management-note .markdown-rendered li { margin-block-end: .7em; }
+.kf-management-note .markdown-rendered li::marker { color: var(--kf-accent); font-weight: 600; }
+.kf-management-note[data-page="2"] .markdown-rendered > p:first-of-type,
+.kf-management-note[data-page="5"] .markdown-rendered > :is(ol,h2 + p),
+.kf-management-note[data-page="6"] .markdown-rendered > p:nth-of-type(2):not(:has(a)) {
+  padding: .8em 1em;
+  background: var(--kf-tint);
+  border-inline-start: 3px solid var(--kf-accent);
+  border-radius: var(--radius-s);
+}
+.kf-management-note[data-page="5"] .markdown-rendered > ol {
+  padding-inline-start: 2.35em;
+  background: var(--kf-answer-bg);
+  border-color: var(--kf-answer);
+}
+.kf-management-note[data-page="5"] .markdown-rendered > ol li:last-child { margin-block-end: 0; }
+.kf-management-note[data-page="5"] .markdown-rendered > ol li::marker { color: var(--kf-answer); }
+.kf-management-note[data-page="2"] .markdown-rendered > p:first-of-type strong { color: var(--kf-accent); }
+.kf-management-note[data-page="6"] .markdown-rendered > p:not(:has(a)) + p:has(a) {
+  border-block-start: 1px solid var(--kf-edge);
+  padding-block-start: .75em;
+}
+.kf-management-note[data-page="6"] .markdown-rendered > p:has(a) {
+  color: var(--text-muted);
+  font-size: .86em;
+}
+@container (max-width: 440px) {
+  .kf-topics .dropdown { padding-inline-start: 6px; font-size: var(--font-ui-small); }
+  .kf-topics .knowledge-flow-button-icon, .kf-management .knowledge-flow-skip,
+  .kf-management .knowledge-flow-reason, .kf-management .knowledge-flow-handle,
+  .kf-management .knowledge-flow-controls .knowledge-flow-button-text { display: none; }
+  .kf-management .knowledge-flow-actions button { padding-inline: 4px; }
+  .kf-management .knowledge-flow-controls button { padding-inline: 6px; }
+  .kf-management .knowledge-flow-actions .kf-directory { flex: 0 0 4em; }
+  .kf-management-note.knowledge-flow-card { font-size: var(--font-text-size); }
+  .kf-management .knowledge-flow-toolbar { padding-block: 3px; }
+  .kf-management .knowledge-flow-actions .knowledge-flow-next { flex-grow: 1.45; }
+}
+@media (pointer: coarse) {
+  .kf-topics .dropdown, .kf-management .knowledge-flow-actions button { min-block-size: 44px; }
+}
 /* 英语口语卡片，普通笔记和整篇模式继续使用原工具栏。 */
-.knowledge-flow:not(.kf-english) :is(.kf-studybar, .kf-directory),
+.knowledge-flow:not(.kf-english) .kf-studybar,
+.knowledge-flow:not(.kf-english):not(.kf-management) .kf-directory,
 .knowledge-flow.kf-english .knowledge-flow-toolbar:not(.kf-studybar),
 .knowledge-flow.kf-english :is(.knowledge-flow-handle, .knowledge-flow-skip, .knowledge-flow-reading-progress),
 .knowledge-flow.kf-english .knowledge-flow-original,

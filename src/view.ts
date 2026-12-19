@@ -1,4 +1,6 @@
 import { Component, ItemView, MarkdownRenderer, Menu, Notice, Platform, Scope, parseFrontMatterTags, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import { FuzzySuggestModal } from "obsidian";
+import { groupOf, studyTitle, topicLibrary, topicRoot } from "./topics.ts";
 import { splitCards, type Card } from "./cards.ts";
 import { englishPages, type EnglishPage } from "./english.ts";
 import { renderEnglishPage } from "./english-view.ts";
@@ -56,6 +58,7 @@ interface Slide {
   index: number;
   cards: readonly Card[];
   pages?: EnglishPage[];
+  management?: boolean;
   el: HTMLElement;
   article: HTMLElement;
   path: HTMLElement;
@@ -70,6 +73,10 @@ export class KnowledgeFlowView extends ItemView {
   private reader!: HTMLElement;
   private body!: HTMLElement;
   private mode!: HTMLSelectElement;
+  private topic!: HTMLSelectElement;
+  private kind!: HTMLSelectElement;
+  private picker!: HTMLButtonElement;
+  private filtered: ReadonlySet<TFile> = new Set();
   private feedback!: HTMLButtonElement;
   private feedbackIcon!: HTMLElement;
   private fullscreenButton!: HTMLButtonElement;
@@ -136,6 +143,38 @@ export class KnowledgeFlowView extends ItemView {
     this.reader = this.contentEl.createDiv({ cls: "knowledge-flow" });
     this.reader.tabIndex = 0;
     const header = this.reader.createEl("header", { cls: "knowledge-flow-header" });
+    const filters = header.createDiv({ cls: "kf-topics" });
+    this.topic = filters.createEl("select", { cls: "dropdown", attr: { "aria-label": "复习主题" } });
+    this.kind = filters.createEl("select", { cls: "dropdown", attr: { "aria-label": "卡片类型" } });
+    this.picker = readerButton(filters, "在当前范围选篇", "search", "选篇");
+    listeners.registerDomEvent(this.topic, "change", () => {
+      if (this.topic.value === "+") {
+        const folders = this.plugin.store.folders;
+        const root = topicRoot(folders);
+        this.topic.value = "*";
+        if (root && this.app.vault.getFolderByPath(root)) {
+          this.plugin.setFolders([...folders, root]);
+          new Notice("已添加 " + root + "。可在资料库移除此范围。");
+        }
+      }
+      this.refreshLibrary();
+    });
+    listeners.registerDomEvent(this.kind, "change", () => this.refreshLibrary());
+    listeners.registerDomEvent(this.picker, "click", () => {
+      const view = this;
+      const modal = new class extends FuzzySuggestModal<TFile> {
+        getItems() { return [...view.filtered].sort((a,b) => a.path.localeCompare(b.path, "zh")); }
+        getItemText(file: TFile) { return file.basename; }
+        onChooseItem(file: TFile) {
+          if (!view.opened || view.busy || !view.eligible(file)) return;
+          view.order.select(file);
+          view.dropPreload();
+          void view.show(file, "direct", 0, 1, view.note !== file, false);
+        }
+      }(this.app);
+      modal.setPlaceholder("搜索卡片，例如 OEE、8D 或巡检");
+      modal.open();
+    });
     const toolbar = header.createDiv({ cls: "knowledge-flow-toolbar" });
     this.mode = toolbar.createEl("select", { cls: "dropdown", attr: { "aria-label": "阅读模式" } });
     this.mode.createEl("option", { text: "随机", value: "random" });
@@ -346,12 +385,14 @@ export class KnowledgeFlowView extends ItemView {
 
   private studyMenu(anchor: HTMLElement, contents: boolean): void {
     const slide = this.slide;
-    if (!slide?.pages || !this.ready || this.busy) return;
+    if (!slide || (!slide.pages && !slide.management) || !this.ready || this.busy) return;
     this.feedbackMenu?.hide();
     const menu = this.feedbackMenu = new Menu().setUseNativeMenu(false);
     if (contents) {
-      slide.pages.forEach((page, index) => {
-        menu.addItem(item => item.setTitle(page.title.replaceAll("`", "")).setChecked(index === slide.index)
+      const titles = slide.pages?.map(page => page.title) ?? slide.cards.map(card => card.section);
+      titles.forEach((heading, index) => {
+        const title = heading ?? String(index + 1);
+        menu.addItem(item => item.setTitle(title.replaceAll("`", "")).setChecked(index === slide.index)
           .onClick(() => {
             if (this.slide !== slide || this.busy || index === slide.index) return;
             void this.show(slide.file, this.reasonValue, index, index < slide.index ? -1 : 1, false);
@@ -401,13 +442,51 @@ export class KnowledgeFlowView extends ItemView {
     menu.showAtPosition({ x: bounds.right, y: bounds.bottom + 4, width: bounds.width }, this.doc);
   }
 
+  private eligible(file: TFile): boolean {
+    return this.filtered.has(file) && this.plugin.isEligible(file);
+  }
+
+  private refreshTopics(): void {
+    const files = this.plugin.library();
+    const groups = [...files].flatMap(file => groupOf(file.path) ?? []);
+    const topics = [...new Set(groups.filter(g => g.kind).map(g => g.topic))].sort();
+    this.topic.parentElement!.hidden = !topics.length;
+    const previous = this.topic.value;
+    this.topic.empty();
+    this.topic.createEl("option", { value: "", text: "全部资料" });
+    if (topics.length) this.topic.createEl("option", { value: "*", text: "全部管理" });
+    for (const topic of topics) this.topic.createEl("option", { value: topic, text: topic });
+    if (groups.some(g => !g.kind)) this.topic.createEl("option", { value: "英语", text: "英语" });
+    const root = topicRoot(this.plugin.store.folders);
+    if (root && this.app.vault.getFolderByPath(root)) {
+      this.topic.createEl("option", { value: "+", text: "＋ 添加其余主题到资料库" });
+    }
+    this.topic.value = Array.from(this.topic.options).some(o => o.value === previous) ? previous : "";
+    const chosen = this.topic.value;
+    const kinds = new Set(groups.filter(g => chosen === "*" || g.topic === chosen).map(g => g.kind));
+    const kind = this.kind.value;
+    this.kind.hidden = chosen === "英语" || (!chosen && groups.length !== files.size);
+    if (!chosen && !this.kind.hidden) {
+      for (const group of groups) if (group.kind) kinds.add(group.kind);
+    }
+    this.kind.empty();
+    this.kind.createEl("option", { value: "", text: "全部卡型" });
+    for (const name of ["体系主卡", "工具卡"]) {
+      if (kinds.has(name)) this.kind.createEl("option", { value: name, text: name });
+    }
+    this.kind.value = kinds.has(kind) ? kind : "";
+    this.filtered = topicLibrary(files, chosen || (this.kind.value ? "*" : ""), this.kind.value);
+    this.setButtonText(this.picker, "选篇 " + this.filtered.size);
+  }
+
   refreshLibrary(): void {
     if (!this.opened) return;
-    const files = this.plugin.library();
+    this.refreshTopics();
+    const files = this.filtered;
     this.order.clearQueue();
-    if (this.preloaded && (this.preloaded.file !== this.slide?.file || !this.plugin.isEligible(this.preloaded.file))) {
+    if (this.preloaded && (this.preloaded.file !== this.slide?.file || !this.eligible(this.preloaded.file))) {
       this.dropPreload();
-    } else if (this.pending && (this.pending.file !== this.slide?.file || !this.plugin.isEligible(this.pending.file))) {
+    } else if (this.pending && (this.pending.file !== this.slide?.file || !this.eligible(this.pending.file))) {
       this.dropPreload();
     }
     if (!files.size) {
@@ -417,7 +496,7 @@ export class KnowledgeFlowView extends ItemView {
         hasFolders ? "可添加其他包含 Markdown 笔记的文件夹。" : "添加一个或多个笔记文件夹，开始阅读。");
       const choose = status.createEl("button", { text: "选择资料库", cls: "mod-cta" });
       choose.onclick = () => this.plugin.configureLibrary();
-    } else if (!this.note || !this.plugin.isEligible(this.note)) {
+    } else if (!this.note || !this.eligible(this.note)) {
       this.resetCard();
       this.navigateNote(1);
     } else {
@@ -433,7 +512,7 @@ export class KnowledgeFlowView extends ItemView {
     const wall = Date.now();
     const visible = allow && this.doc.visibilityState === "visible" && this.doc.hasFocus()
       && this.reader.getClientRects().length > 0 && !this.doc.activeElement?.closest(".modal-container");
-    if (visible && this.plugin.isEligible(this.note)) {
+    if (visible && this.eligible(this.note)) {
       if (!this.session) {
         this.order.markShown(this.note);
         this.session = new ReadingSession(this.plugin.store.record(this.note.path), mono, wall,
@@ -489,7 +568,7 @@ export class KnowledgeFlowView extends ItemView {
   private navigate(direction: -1 | 1, startOffset = 0): void {
     if (this.busy || !this.opened) return;
     const slide = this.slide;
-    if (slide && this.note === slide.file && this.plugin.isEligible(slide.file)) {
+    if (slide && this.note === slide.file && this.eligible(slide.file)) {
       const index = slide.index + direction;
       if (index >= 0 && index < slide.cards.length) {
         void this.show(slide.file, this.reasonValue, index, direction, false, true, startOffset);
@@ -502,7 +581,7 @@ export class KnowledgeFlowView extends ItemView {
   /** 直接切换到相邻笔记。返回上一篇时回到离开时的那张卡片。 */
   private navigateNote(direction: -1 | 1, startOffset = 0): void {
     if (this.busy || !this.opened) return;
-    const next = this.order.move(direction, this.plugin.library(), this.recommender());
+    const next = this.order.move(direction, this.filtered, this.recommender());
     if (!next) return;
     const index = direction === -1 ? this.lastIndex.get(next) ?? 0 : 0;
     void this.show(next, this.order.reason, index, direction, true, true, startOffset);
@@ -544,7 +623,7 @@ export class KnowledgeFlowView extends ItemView {
         this.disposeSlide(slide);
         return;
       }
-      if (!this.plugin.isEligible(file)) {
+      if (!this.eligible(file)) {
         this.disposeSlide(slide);
         this.busy = false;
         this.refreshLibrary();
@@ -642,6 +721,17 @@ export class KnowledgeFlowView extends ItemView {
       const content = this.doc.createElement("div");
       content.className = "markdown-rendered";
       await MarkdownRenderer.render(this.app, card.markdown, content, file.path, component);
+      if (isCard && groupOf(file.path)?.kind) {
+        slide.management = true;
+        article.addClass("kf-management-note");
+        article.dataset.page = String(index + 1);
+        const title = studyTitle(file.basename);
+        article.createEl("h1", { cls: "knowledge-flow-title", text: title });
+        const intro = content.querySelector("p");
+        if (intro?.textContent?.trim() === title) intro.remove();
+        article.append(content);
+        return slide;
+      }
       for (const table of Array.from(content.querySelectorAll("table"))) {
         if (table.closest(".table-wrapper, .el-table")) continue;
         const wrapper = this.doc.createElement("div");
@@ -715,7 +805,7 @@ export class KnowledgeFlowView extends ItemView {
     if (slide.index + 1 < slide.cards.length) {
       target = { item: slide.file, index: slide.index + 1 };
     } else {
-      const upcoming = this.order.peek(this.plugin.library(), this.recommender());
+      const upcoming = this.order.peek(this.filtered, this.recommender());
       if (!upcoming) return;
       target = { item: upcoming.item, index: 0 };
     }
@@ -816,15 +906,18 @@ export class KnowledgeFlowView extends ItemView {
   }
 
   private updateButtons(): void {
-    const files = this.plugin.library();
+    const files = this.filtered;
     const slide = this.slide && this.note === this.slide.file ? this.slide : undefined;
     const hasPreviousCard = !!slide && slide.index > 0;
     const hasNextCard = !!slide && slide.index + 1 < slide.cards.length;
     const english = !!slide?.pages;
+    const management = !!slide?.management;
+    this.reader.toggleClass("kf-management", management);
+    this.picker.disabled = this.busy || !files.size;
     this.reader.toggleClass("kf-english", english);
     this.studyBar.inert = this.busy;
     this.directory.disabled = this.busy;
-    if (slide && english) {
+    if (slide && (english || management)) {
       const count = String(slide.index + 1).padStart(2, "0") + " / " + String(slide.cards.length).padStart(2, "0");
       this.directory.setText(count);
       this.directory.setAttribute("aria-label", "卡片目录 " + count);
@@ -834,9 +927,10 @@ export class KnowledgeFlowView extends ItemView {
     this.previous.disabled = this.busy || (first && !english);
     this.next.disabled = this.busy || files.size === 0;
     this.skip.disabled = this.busy || !hasNextCard;
-    this.original.disabled = this.busy || !this.note || !this.plugin.isEligible(this.note);
+    this.original.disabled = this.busy || !this.note || !this.eligible(this.note);
     this.setButtonText(this.previous, hasPreviousCard ? "上一张" : english && first ? "目录" : "上一篇");
-    this.setButtonText(this.next, slide?.pages?.[slide.index]?.kind === "quiz" ? "核对答案" : hasNextCard ? "下一张" : "下一篇");
+    const quiz = slide?.pages?.[slide.index]?.kind === "quiz" || (management && slide?.index === 4 && hasNextCard);
+    this.setButtonText(this.next, quiz ? "核对答案" : hasNextCard ? "下一张" : "下一篇");
     this.handle.setText(`${hasNextCard ? "上滑下一张" : "上滑下一篇"} · ${hasPreviousCard ? "下滑上一张" : "下滑上一篇"}`);
     this.footer.hidden = files.size === 0;
     this.body.setAttribute("aria-busy", String(this.busy));
@@ -852,7 +946,9 @@ export class KnowledgeFlowView extends ItemView {
   private updatePath(file: TFile): void {
     const path = this.slide?.path;
     if (!path) return;
-    path.setText(file.parent && !file.parent.isRoot() ? file.parent.path : "Vault 根目录");
+    const group = groupOf(file.path);
+    path.setText(group?.kind ? group.topic + "  /  " + group.kind :
+      file.parent && !file.parent.isRoot() ? file.parent.path : "Vault 根目录");
     path.title = file.path;
   }
 
@@ -876,7 +972,7 @@ export class KnowledgeFlowView extends ItemView {
 
   private openOriginal(): void {
     const file = this.note;
-    if (!file || !this.plugin.isEligible(file)) return;
+    if (!file || !this.eligible(file)) return;
     void this.app.workspace.getLeaf("tab").openFile(file).catch(() => new Notice("无法打开原文"));
   }
 
@@ -899,7 +995,7 @@ export class KnowledgeFlowView extends ItemView {
     if (target instanceof this.doc.defaultView!.Element && target.closest(INTERACTIVE)
       && !target.closest(".knowledge-flow-actions button")) return true;
     if (wholeNote) {
-      if (direction === 1 ? this.next.disabled : !this.order.canGoBack(this.plugin.library())) return true;
+      if (direction === 1 ? this.next.disabled : !this.order.canGoBack(this.filtered)) return true;
       this.navigateNote(direction);
       return false;
     }
