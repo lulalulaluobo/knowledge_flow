@@ -116,21 +116,21 @@ function finishReading(record: ReturnType<Store["record"]>, readAt: number): voi
   for (let i = 1; i <= 5; i++) reading.tick(i * 1000, readAt - 5000 + i * 1000);
 }
 
-test("轻量间隔按本地自然日推进，快速跳过和同日重读不提前复习", () => {
+test("首次有效阅读安排次日复习，快速跳过不排期，跨日阅读不替代自评", () => {
   const note = store().record(a.path);
   const skip = new ReadingSession(note, 0, now, () => {});
   skip.pause(700, now + 700);
   assert.equal(note.stats.nextReviewAt, null);
-  for (const [offset, interval] of [1, 3, 7, 14, 30, 30].entries()) {
+  for (let offset = 0; offset < 6; offset++) {
     const readAt = shiftLocalDays(now, offset);
     finishReading(note, readAt);
-    const next = shiftLocalDays(readAt, interval);
+    const next = shiftLocalDays(now, 1);
     assert.equal(note.stats.nextReviewAt, next);
     finishReading(note, readAt + 60000);
     assert.equal(note.stats.nextReviewAt, next);
-    assert.equal(note.stats.lastReviewDay, localDay(readAt));
+    assert.equal(note.stats.lastReviewDay, null);
   }
-  assert.equal(note.stats.reviewLevel, 5);
+  assert.equal(note.stats.reviewLevel, 0);
   assert.equal(note.stats.effectiveVisits, 12);
   assert.equal(note.stats.impressions, 13);
 });

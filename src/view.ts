@@ -1,7 +1,9 @@
 import { Component, ItemView, MarkdownRenderer, Menu, Notice, Platform, Scope, parseFrontMatterTags, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import { FuzzySuggestModal } from "obsidian";
 import { groupOf, studyTitle, topicLibrary, topicRoot } from "./topics.ts";
-import { splitCards, type Card } from "./cards.ts";
+import { splitCards, parseTemplates, withAnswer, type Card } from "./cards.ts";
+import { gradeNote, grades, locate, position, sameCard, type Position, type Grade } from "./study.ts";
+import { StudyModal } from "./study-modal.ts";
 import { englishPages, type EnglishPage } from "./english.ts";
 import { renderEnglishPage } from "./english-view.ts";
 import type KnowledgeFlowPlugin from "./main.ts";
@@ -68,7 +70,15 @@ interface Slide {
 
 export class KnowledgeFlowView extends ItemView {
   private readonly order = new ReadingOrder<TFile>();
-  private readonly cardCache = new WeakMap<TFile, { mtime: number; split: boolean; cards: readonly Card[] }>();
+  private readonly cardCache = new Map<TFile, { mtime: number; split: boolean; cards: readonly Card[] }>();
+  private readonly pageCache = new WeakMap<readonly Card[], EnglishPage[] | null>();
+  private current?: Position;
+  private resume = true;
+  private star!: HTMLButtonElement;
+  private hub!: HTMLButtonElement;
+  private ratings!: HTMLElement;
+  private queue?: TFile[];
+  private exitReview!: HTMLButtonElement;
   private readonly lastIndex = new WeakMap<TFile, number>();
   private reader!: HTMLElement;
   private body!: HTMLElement;
@@ -167,9 +177,8 @@ export class KnowledgeFlowView extends ItemView {
         getItemText(file: TFile) { return file.basename; }
         onChooseItem(file: TFile) {
           if (!view.opened || view.busy || !view.eligible(file)) return;
-          view.order.select(file);
-          view.dropPreload();
-          void view.show(file, "direct", 0, 1, view.note !== file, false);
+          view.queue = undefined;
+          view.jump(file);
         }
       }(this.app);
       modal.setPlaceholder("搜索卡片，例如 OEE、8D 或巡检");
@@ -217,6 +226,27 @@ export class KnowledgeFlowView extends ItemView {
     this.body = this.reader.createDiv({ cls: "knowledge-flow-body" });
     this.footer = this.reader.createEl("footer", { cls: "knowledge-flow-footer" });
     const footerInner = this.footer.createDiv({ cls: "knowledge-flow-footer-inner" });
+    const tools = footerInner.createDiv({ cls:"kf-tools" });
+    this.hub = readerButton(tools, "学习", "graduation-cap", "学习");
+    listeners.registerDomEvent(this.hub, "click", () => this.openStudy());
+    this.star = readerButton(tools, "收藏当前卡片", "star");
+    listeners.registerDomEvent(this.star, "click", () => {
+      if (!this.current || !this.ready || this.busy) return;
+      const added = this.plugin.store.toggleFavorite(this.current);
+      new Notice(added ? "已收藏当前卡片" : "已取消收藏", 1200);
+      this.saveStudy();
+    });
+    this.ratings = tools.createDiv({cls:"kf-ratings", attr:{"aria-label":"整篇记忆反馈", role:"group"}});
+    for (const grade of Object.keys(grades) as Grade[]) {
+      const button = this.ratings.createEl("button", {text:grades[grade], attr:{"data-grade":grade, title:"整篇自评 · " + grades[grade]}});
+      listeners.registerDomEvent(button, "click", () => this.rate(grade));
+    }
+    this.exitReview = readerButton(tools, "退出今日复习", "x");
+    listeners.registerDomEvent(this.exitReview, "click", () => {
+      this.queue = undefined;
+      this.updateButtons();
+      this.preloadNext();
+    });
     const actions = footerInner.createDiv({ cls: "knowledge-flow-actions" });
     this.previous = readerButton(actions, "上一张", "chevron-left", "上一张");
     this.original = readerButton(actions, "打开原文", "external-link", "原文");
@@ -264,6 +294,10 @@ export class KnowledgeFlowView extends ItemView {
     // 滚动事件不冒泡，在捕获阶段监听每张卡片的滚动。
     listeners.registerDomEvent(this.body, "scroll", (event) => {
       if (event.target !== this.slide?.el) return;
+      if (this.current && this.current.top !== this.slide.el.scrollTop) {
+        this.current.top = this.slide.el.scrollTop;
+        this.plugin.store.changed();
+      }
       this.updateProgress();
       this.activity();
     }, { passive: true, capture: true });
@@ -371,6 +405,74 @@ export class KnowledgeFlowView extends ItemView {
     const file = this.note;
     if (!this.opened || !file || this.busy) return;
     void this.show(file, this.reasonValue, 0, 1, false, false);
+  }
+
+  private saveStudy(): void {
+    this.plugin.flush();
+    for (const view of this.plugin.views) view.updateStudy();
+  }
+
+  private updateStudy(): void {
+    const store = this.plugin.store;
+    const p = this.current;
+    const active = !!p && store.favorites.some(other => sameCard(p, other));
+    this.star.setAttribute("aria-pressed", String(active));
+    this.star.title = active ? "取消收藏" : "收藏当前卡片";
+    this.star.setAttribute("aria-label", this.star.title);
+    this.star.disabled = this.busy || !this.ready;
+    this.hub.disabled = this.busy;
+    this.exitReview.hidden = !this.queue;
+    this.setButtonText(this.hub, this.queue ? "剩 " + this.queue.length : "学习");
+    const stats = p && store.notes.get(p.path)?.stats;
+    this.ratings.inert = this.busy || !this.ready;
+    this.ratings.querySelectorAll("button").forEach(button => {
+      button.setAttribute("aria-pressed", String(stats?.grade === button.dataset.grade));
+    });
+  }
+
+  private openStudy(): void {
+    if (!this.opened || this.busy) return;
+    this.settle();
+    new StudyModal(this.app, this.plugin.store, this.filtered, (file, p) => {
+      this.queue = undefined;
+      this.jump(file, p);
+    }, files => {
+      this.queue = files.filter(file => this.eligible(file));
+      if (this.queue.length) this.jump(this.queue[0]!);
+      else this.queue = undefined;
+    }, () => this.saveStudy()).open();
+  }
+
+  private jump(file: TFile, p?: Position): void {
+    if (!this.opened || this.busy || !this.eligible(file)) return;
+    this.order.select(file);
+    this.dropPreload();
+    void this.show(file, this.queue ? "review" : "direct", p?.index ?? 0, 1, this.note !== file, false, 0, p);
+  }
+
+  private rate(grade: Grade): void {
+    const file = this.note;
+    if (!this.ready || !file || this.busy || !this.eligible(file)) return;
+    const stats = this.plugin.store.record(file.path).stats;
+    gradeNote(stats, grade, Date.now());
+    this.plugin.store.changed();
+    this.saveStudy();
+    for (const view of this.plugin.views) view.invalidateQueue();
+    new Notice("整篇 · " + grades[grade] + "，下次复习 " + new Date(stats.nextReviewAt!).toLocaleString(), 2000);
+    if (this.queue) this.nextReview();
+  }
+
+  private nextReview(): void {
+    if (!this.queue) return;
+    this.queue.shift();
+    while (this.queue.length && !this.eligible(this.queue[0]!)) this.queue.shift();
+    if (this.queue.length) this.jump(this.queue[0]!);
+    else {
+      this.queue = undefined;
+      this.updateButtons();
+      this.preloadNext();
+      this.openStudy();
+    }
   }
 
   updatePreference(): void {
@@ -483,6 +585,10 @@ export class KnowledgeFlowView extends ItemView {
     if (!this.opened) return;
     this.refreshTopics();
     const files = this.filtered;
+    if (this.queue) {
+      if (!this.note || !files.has(this.note)) this.queue = undefined;
+      else this.queue = this.queue.filter(file => files.has(file));
+    }
     this.order.clearQueue();
     if (this.preloaded && (this.preloaded.file !== this.slide?.file || !this.eligible(this.preloaded.file))) {
       this.dropPreload();
@@ -498,8 +604,13 @@ export class KnowledgeFlowView extends ItemView {
       choose.onclick = () => this.plugin.configureLibrary();
     } else if (!this.note || !this.eligible(this.note)) {
       this.resetCard();
-      this.navigateNote(1);
+      const last = this.resume ? this.plugin.store.history[0] : undefined;
+      this.resume = false;
+      const file = last && this.app.vault.getFileByPath(last.path);
+      if (file && this.eligible(file)) this.jump(file, last);
+      else this.navigateNote(1);
     } else {
+      if (this.current) this.current.path = this.note.path;
       this.updatePath(this.note);
       this.preloadNext();
     }
@@ -513,6 +624,7 @@ export class KnowledgeFlowView extends ItemView {
     const visible = allow && this.doc.visibilityState === "visible" && this.doc.hasFocus()
       && this.reader.getClientRects().length > 0 && !this.doc.activeElement?.closest(".modal-container");
     if (visible && this.eligible(this.note)) {
+      if (this.current && this.plugin.store.history[0] !== this.current) this.plugin.store.visit(this.current);
       if (!this.session) {
         this.order.markShown(this.note);
         this.session = new ReadingSession(this.plugin.store.record(this.note.path), mono, wall,
@@ -550,6 +662,7 @@ export class KnowledgeFlowView extends ItemView {
   }
 
   private resetCard(): void {
+    this.current = undefined;
     this.generation++;
     this.finishTransition();
     this.endSession();
@@ -581,6 +694,10 @@ export class KnowledgeFlowView extends ItemView {
   /** 直接切换到相邻笔记。返回上一篇时回到离开时的那张卡片。 */
   private navigateNote(direction: -1 | 1, startOffset = 0): void {
     if (this.busy || !this.opened) return;
+    if (this.queue) {
+      if (direction === 1) this.nextReview();
+      return;
+    }
     const next = this.order.move(direction, this.filtered, this.recommender());
     if (!next) return;
     const index = direction === -1 ? this.lastIndex.get(next) ?? 0 : 0;
@@ -601,6 +718,7 @@ export class KnowledgeFlowView extends ItemView {
     newNote: boolean,
     animate = true,
     startOffset = 0,
+    restore?: Position,
   ): Promise<void> {
     const ticket = ++this.generation;
     this.feedbackMenu?.hide();
@@ -616,7 +734,7 @@ export class KnowledgeFlowView extends ItemView {
             this.body.empty();
             this.showStatus("book-open", "正在读取…");
           }
-          slide = await this.prepare(file, index);
+          slide = await this.prepare(file, index, restore);
         }
       }
       if (ticket !== this.generation) {
@@ -637,8 +755,13 @@ export class KnowledgeFlowView extends ItemView {
       this.lastIndex.set(file, slide.index);
       const previous = this.slide;
       this.slide = slide;
+      this.current = position(file.path, slide.cards, slide.index);
       this.updatePath(file);
       this.transition(previous, slide, animate ? direction : 0, startOffset);
+      if (restore && sameCard(this.current, restore)) {
+        slide.el.scrollTop = restore.top;
+        this.current.top = slide.el.scrollTop;
+      }
       this.ready = true;
       this.updatePreference();
       this.updateButtons();
@@ -672,16 +795,17 @@ export class KnowledgeFlowView extends ItemView {
     const markdown = await this.app.vault.cachedRead(file);
     let cards: Card[] = split ? splitCards(markdown, file.basename) : [];
     if (!cards.length) cards = [{ kind: "note", markdown }];
+    if (this.cardCache.size >= 24) this.cardCache.delete(this.cardCache.keys().next().value!);
     this.cardCache.set(file, { mtime: file.stat.mtime, split, cards });
     return cards;
   }
 
   /** 在文档外渲染一张卡片，完成后再放入阅读页。 */
-  private async prepare(file: TFile, requested: number): Promise<Slide> {
+  private async prepare(file: TFile, requested: number, restore?: Position): Promise<Slide> {
     const mtime = file.stat.mtime;
     const split = this.plugin.store.splitCards;
     const cards = await this.cardsFor(file);
-    const index = Math.max(0, Math.min(cards.length - 1, requested));
+    const index = restore ? locate(cards, restore) : Math.max(0, Math.min(cards.length - 1, requested));
     const card = cards[index]!;
     const el = this.doc.createElement("div");
     el.className = "knowledge-flow-slide";
@@ -711,10 +835,23 @@ export class KnowledgeFlowView extends ItemView {
     try {
       const tags = parseFrontMatterTags(this.app.metadataCache.getFileCache(file)?.frontmatter ?? null);
       if (isCard && tags?.includes("#english/card")) {
-        slide.pages = englishPages(cards);
+        if (!this.pageCache.has(cards)) this.pageCache.set(cards, englishPages(cards) ?? null);
+        slide.pages = this.pageCache.get(cards) ?? undefined;
         const page = slide.pages?.[index];
         if (page) {
           await renderEnglishPage(this.app, file, page, article, component);
+          return slide;
+        }
+      }
+      const template = split && tags?.length && parseTemplates(this.plugin.store.templates).find(t => tags.includes("#" + t.tag));
+      if (template) {
+        const qa = withAnswer(card, template.marker);
+        if (qa.answer) {
+          article.createDiv({cls:"kf-caption", text:template.label + " · " + file.basename});
+          await MarkdownRenderer.render(this.app, qa.markdown, article.createDiv({cls:"markdown-rendered"}), file.path, component);
+          const details = article.createEl("details", {cls:"kf-answer"});
+          details.createEl("summary", {text:template.reveal});
+          await MarkdownRenderer.render(this.app, qa.answer, details.createDiv({cls:"markdown-rendered"}), file.path, component);
           return slide;
         }
       }
@@ -805,6 +942,7 @@ export class KnowledgeFlowView extends ItemView {
     if (slide.index + 1 < slide.cards.length) {
       target = { item: slide.file, index: slide.index + 1 };
     } else {
+      if (this.queue) return;
       const upcoming = this.order.peek(this.filtered, this.recommender());
       if (!upcoming) return;
       target = { item: upcoming.item, index: 0 };
@@ -906,6 +1044,7 @@ export class KnowledgeFlowView extends ItemView {
   }
 
   private updateButtons(): void {
+    this.updateStudy();
     const files = this.filtered;
     const slide = this.slide && this.note === this.slide.file ? this.slide : undefined;
     const hasPreviousCard = !!slide && slide.index > 0;
@@ -922,7 +1061,7 @@ export class KnowledgeFlowView extends ItemView {
       this.directory.setText(count);
       this.directory.setAttribute("aria-label", "卡片目录 " + count);
     }
-    const first = !hasPreviousCard && !this.order.canGoBack(files);
+    const first = !hasPreviousCard && (!!this.queue || !this.order.canGoBack(files));
     this.previous.toggleAttribute("data-directory", english && first);
     this.previous.disabled = this.busy || (first && !english);
     this.next.disabled = this.busy || files.size === 0;
@@ -930,8 +1069,10 @@ export class KnowledgeFlowView extends ItemView {
     this.original.disabled = this.busy || !this.note || !this.eligible(this.note);
     this.setButtonText(this.previous, hasPreviousCard ? "上一张" : english && first ? "目录" : "上一篇");
     const quiz = slide?.pages?.[slide.index]?.kind === "quiz" || (management && slide?.index === 4 && hasNextCard);
-    this.setButtonText(this.next, quiz ? "核对答案" : hasNextCard ? "下一张" : "下一篇");
-    this.handle.setText(`${hasNextCard ? "上滑下一张" : "上滑下一篇"} · ${hasPreviousCard ? "下滑上一张" : "下滑上一篇"}`);
+    this.setButtonText(this.next, quiz ? "核对答案" : hasNextCard ? "下一张" : this.queue ? "跳过" : "下一篇");
+    const forward = hasNextCard ? "上滑下一张" : this.queue ? "上滑跳过" : "上滑下一篇";
+    const back = hasPreviousCard ? " · 下滑上一张" : first ? "" : " · 下滑上一篇";
+    this.handle.setText(forward + back);
     this.footer.hidden = files.size === 0;
     this.body.setAttribute("aria-busy", String(this.busy));
   }

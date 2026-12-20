@@ -3,6 +3,8 @@ import { DEFAULT_WEIGHTS, WEIGHT_KEYS, notePreference, validatedWeights, type No
 import { inSubtree } from "./reading-order.ts";
 import type { ReadingMode } from "./recommender.ts";
 import { migrateReview } from "./review.ts";
+import { parseTemplates } from "./cards.ts";
+import { grades, positions, sameCard, type Grade, type Position } from "./study.ts";
 
 interface Metrics {
   impressions: number;
@@ -11,6 +13,9 @@ interface Metrics {
 }
 
 export interface NoteStats extends Metrics {
+  grade?: Grade;
+  gradeDay?: string;
+  baseLevel?: number;
   lastShownAt: number | null;
   lastReadAt: number | null;
   reviewLevel: number;
@@ -58,6 +63,10 @@ function noteRecord(value: unknown, daily: unknown, migrate: boolean): NoteRecor
   const record: NoteRecord = {
     stats: {
       ...metrics(stats),
+      ...(typeof stats.grade === "string" && Object.prototype.hasOwnProperty.call(grades, stats.grade) ? {
+        grade: stats.grade as Grade, gradeDay: String(stats.gradeDay),
+        baseLevel: Math.min(5, Math.floor(nonnegative(stats.baseLevel ?? 0))),
+      } : {}),
       lastShownAt: stats.lastShownAt == null ? null : nonnegative(stats.lastShownAt),
       lastReadAt: stats.lastReadAt == null ? null : nonnegative(stats.lastReadAt),
       reviewLevel: Math.min(5, Math.floor(nonnegative(stats.reviewLevel ?? 0))),
@@ -81,6 +90,10 @@ export class Store {
   mode: ReadingMode = "random";
   weights: Readonly<Weights> = { ...DEFAULT_WEIGHTS };
   splitCards = true;
+  history: Position[] = [];
+  favorites: Position[] = [];
+  templates = "study/qa | 自测 | 揭晓答案 | ===";
+  private prunedDay = "";
   readOnly = false;
   private revision = 0;
   private savedRevision = 0;
@@ -117,6 +130,12 @@ export class Store {
       this.mode = settings.mode === "related" || settings.mode === "mixed" ? settings.mode : "random";
       this.weights = validatedWeights(settings.weights);
       this.splitCards = settings.splitCards !== false;
+      this.history = positions(data.history).slice(0, 100);
+      this.favorites = positions(data.favorites);
+      if (typeof settings.templates === "string") {
+        parseTemplates(settings.templates);
+        this.templates = settings.templates;
+      }
       for (const [path, record] of notes) this.notes.set(path, record);
       this.archived.push(...records);
       if (migrate) this.changed();
@@ -165,8 +184,27 @@ export class Store {
     return record;
   }
 
+  visit(p: Position): void {
+    this.history = [p, ...this.history.filter(prev => prev.path !== p.path)].slice(0, 100);
+    this.changed();
+  }
+
+  toggleFavorite(p: Position): boolean {
+    const i = this.favorites.findIndex(other => sameCard(p, other));
+    if (i < 0) this.favorites.unshift({ ...p, time: Date.now() });
+    else this.favorites.splice(i, 1);
+    this.changed();
+    return i < 0;
+  }
+
   move(oldPath: string, newPath: string): void {
     if (oldPath === newPath) return;
+    for (const p of [...this.history, ...this.favorites]) {
+      if (inSubtree(p.path, oldPath)) {
+        p.path = newPath + p.path.slice(oldPath.length);
+        this.changed();
+      }
+    }
     const moved = [...this.notes].filter(([path]) => inSubtree(path, oldPath));
     for (const [path] of moved) this.notes.delete(path);
     for (const [path, record] of moved) {
@@ -183,6 +221,9 @@ export class Store {
   }
 
   remove(path: string): void {
+    this.history = this.history.filter(p => !inSubtree(p.path, path));
+    this.favorites = this.favorites.filter(p => !inSubtree(p.path, path));
+    this.changed();
     for (const [key, record] of this.notes) {
       if (!inSubtree(key, path)) continue;
       this.archived.push({ path: key, record });
@@ -210,11 +251,15 @@ export class Store {
       const prune = (daily: NoteRecord["daily"]): void => {
         for (const day of Object.keys(daily)) if (day < oldest) delete daily[day];
       };
-      for (const record of this.notes.values()) prune(record.daily);
-      for (const { record } of this.archived) prune(record.daily);
+      if (this.prunedDay !== oldest) {
+        for (const record of this.notes.values()) prune(record.daily);
+        for (const { record } of this.archived) prune(record.daily);
+        this.prunedDay = oldest;
+      }
       const snapshot = structuredClone({
         schemaVersion: VERSION,
-        settings: { folders: this.folders, mode: this.mode, weights: this.weights, splitCards: this.splitCards },
+        settings: { folders: this.folders, mode: this.mode, weights: this.weights, splitCards: this.splitCards, templates: this.templates },
+        favorites: this.favorites, history: this.history,
         notes: Object.fromEntries([...this.notes].map(([path, record]) => [path, record.stats])),
         daily: Object.fromEntries([...this.notes].map(([path, record]) => [path, record.daily])),
         archived: this.archived,

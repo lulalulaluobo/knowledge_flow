@@ -31,6 +31,6 @@ export function migrateReview(stats: NoteStats, readDays: Iterable<string>): voi
 
 export function dueWeight(stats: NoteStats | undefined, now: number): number {
   const due = stats?.nextReviewAt;
-  if (!stats?.effectiveVisits || due == null || due > now) return 0;
+  if ((!stats?.effectiveVisits && !stats?.grade) || due == null || due > now) return 0;
   return 1 + (now - due) / (reviewInterval(stats.reviewLevel) * DAY_MS);
 }

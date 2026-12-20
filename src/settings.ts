@@ -1,5 +1,6 @@
 import { App, FuzzySuggestModal, Modal, PluginSettingTab, Setting, type TFolder } from "obsidian";
 import { librarySummary } from "./coverage.ts";
+import { parseTemplates } from "./cards.ts";
 import type KnowledgeFlowPlugin from "./main.ts";
 import { DEFAULT_WEIGHTS, WEIGHT_KEYS, normalizeWeights, type Weights } from "./preferences.ts";
 
@@ -91,6 +92,23 @@ export class KnowledgeFlowSettings extends PluginSettingTab {
       .setDesc("按一级、二级标题、顶格 callout 和分隔线把笔记拆成卡片，一屏一张。关闭后整篇显示。")
       .addToggle((toggle) => toggle.setValue(this.plugin.store.splitCards)
         .onChange((value) => this.plugin.setSplitCards(value)));
+    new Setting(containerEl).setName("自定义问答模板").setHeading();
+    containerEl.createEl("p", {text: "每行一个模板，格式为 标签 | 名称 | 揭晓按钮 | 答案分隔行。在笔记属性 tags 中添加标签，用二级标题分题，答案前单独写一行分隔符（例如 ===）。避免使用拆卡分隔线 ---。"});
+    const editor = containerEl.createEl("textarea", {cls: "kf-templates", attr: {rows:"4", "aria-label":"自定义问答模板"}});
+    editor.value = this.plugin.store.templates;
+    const message = containerEl.createDiv({attr:{role:"status"}});
+    containerEl.createEl("button", {text:"保存模板"}).onclick = () => {
+      try {
+        parseTemplates(editor.value);
+        this.plugin.store.templates = editor.value;
+        this.plugin.store.changed();
+        this.plugin.flush();
+        for (const view of this.plugin.views) view.reloadCards();
+        message.setText("模板已应用");
+      } catch (error) {
+        message.setText(String(error));
+      }
+    };
     this.renderWeights(containerEl);
     const files = [...this.plugin.library()];
     const notes = this.plugin.store.notes;

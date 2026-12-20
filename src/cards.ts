@@ -5,6 +5,49 @@ export interface Card {
   /** 卡片所属的标题；没有标题的导语或分隔线后独立段落为空。 */
   section?: string;
   markdown: string;
+  answer?: string;
+}
+
+export interface Template {
+  tag: string;
+  label: string;
+  reveal: string;
+  marker: string;
+}
+
+export function parseTemplates(text: string): Template[] {
+  const tags = new Set<string>();
+  return text.split(/\r?\n/).filter(line => line.trim()).map(line => {
+    const [raw, label, reveal, marker, extra] = line.split("|").map(s => s.trim());
+    const tag = raw?.replace(/^#/, "");
+    if (!tag || /\s/.test(tag) || tags.has(tag) || !label || !reveal || !marker || extra !== undefined) {
+      throw new Error("每行填写唯一标签、名称、按钮文字、答案分隔行，用 | 分开。");
+    }
+    if (BREAK.test(marker) || FENCE.test(marker) || HEADING.test(marker) || CALLOUT.test(marker) || marker.includes("%%")) {
+      throw new Error("答案分隔行与 Markdown 拆卡规则冲突，请改用 === 或 :::。");
+    }
+    tags.add(tag);
+    return { tag, label, reveal, marker };
+  });
+}
+
+export function withAnswer(card: Card, marker: string): Card {
+  const lines = card.markdown.split(/\r?\n/);
+  let fence: string | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = undefined;
+      continue;
+    }
+    fence = FENCE.exec(line)?.[1];
+    if (!fence && line.trimEnd() === marker) {
+      const markdown = lines.slice(0, i).join("\n").trimEnd();
+      const answer = lines.slice(i + 1).join("\n").trimEnd();
+      if (markdown.trim() && answer.trim()) return { ...card, markdown, answer };
+    }
+  }
+  return card;
 }
 
 interface Chunk {

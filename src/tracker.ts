@@ -1,5 +1,4 @@
-import { localDay } from "./calendar.ts";
-import { advanceReview } from "./review.ts";
+import { localDay, shiftLocalDays } from "./calendar.ts";
 import type { NoteRecord } from "./store.ts";
 
 const IDLE_MS = 90_000;
@@ -49,7 +48,7 @@ export class ReadingSession {
       this.record.stats.effectiveVisits++;
       this.record.stats.lastReadAt = reached;
       daily(this.record, reached).effectiveVisits++;
-      advanceReview(this.record.stats, reached);
+      this.record.stats.nextReviewAt ??= shiftLocalDays(reached, 1);
     }
     this.activeMs += elapsed;
     this.changed();
