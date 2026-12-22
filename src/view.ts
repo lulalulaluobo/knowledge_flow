@@ -4,8 +4,8 @@ import { groupOf, studyTitle, topicLibrary, topicRoot } from "./topics.ts";
 import { splitCards, parseTemplates, withAnswer, type Card } from "./cards.ts";
 import { gradeNote, grades, locate, position, sameCard, type Position, type Grade } from "./study.ts";
 import { StudyModal } from "./study-modal.ts";
-import { englishPages, type EnglishPage } from "./english.ts";
-import { renderEnglishPage } from "./english-view.ts";
+import { englishPages, recallPreview, startsWithRecall, type EnglishPage } from "./english.ts";
+import { renderEnglishPage, syncRecallAnswer } from "./english-view.ts";
 import type KnowledgeFlowPlugin from "./main.ts";
 import type { NotePreference } from "./preferences.ts";
 import { ReadingOrder, swipeDirection } from "./reading-order.ts";
@@ -207,7 +207,7 @@ export class KnowledgeFlowView extends ItemView {
     listeners.registerDomEvent(this.fullscreenButton, "click", () => this.toggleFullscreen());
     const study = this.studyBar = header.createDiv({ cls: "knowledge-flow-toolbar kf-studybar" });
     const contents = readerButton(study, "卡片目录", "layers", "英语口语");
-    const font = study.createEl("button", { cls: "knowledge-flow-button kf-font", text: "Aa",
+    const font = study.createEl("button", { cls: "knowledge-flow-button kf-font", text: "字",
       attr: { type: "button", "aria-label": "放大字号", "aria-pressed": "false" } });
     const source = readerButton(study, "打开原文", "file-text");
     const more = readerButton(study, "阅读设置与推荐反馈", "ellipsis");
@@ -491,7 +491,15 @@ export class KnowledgeFlowView extends ItemView {
     this.feedbackMenu?.hide();
     const menu = this.feedbackMenu = new Menu().setUseNativeMenu(false);
     if (contents) {
-      const titles = slide.pages?.map(page => page.title) ?? slide.cards.map(card => card.section);
+      const recalling = slide.pages?.[slide.index]?.kind === "recall";
+      const titles = slide.cards.map((card, index) => {
+        const page = slide.pages?.[index];
+        if (recalling) {
+          if (page?.kind === "compare") return "表达辨析";
+          if (!page || /[a-z]/i.test(page.title)) return "第 " + (index + 1) + " 页";
+        }
+        return page?.title ?? card.section;
+      });
       titles.forEach((heading, index) => {
         const title = heading ?? String(index + 1);
         menu.addItem(item => item.setTitle(title.replaceAll("`", "")).setChecked(index === slide.index)
@@ -755,6 +763,7 @@ export class KnowledgeFlowView extends ItemView {
       this.lastIndex.set(file, slide.index);
       const previous = this.slide;
       this.slide = slide;
+      syncRecallAnswer(slide.article, slide.pages?.[slide.index]);
       this.current = position(file.path, slide.cards, slide.index);
       this.updatePath(file);
       this.transition(previous, slide, animate ? direction : 0, startOffset);
@@ -834,11 +843,16 @@ export class KnowledgeFlowView extends ItemView {
     this.addChild(component);
     try {
       const tags = parseFrontMatterTags(this.app.metadataCache.getFileCache(file)?.frontmatter ?? null);
-      if (isCard && tags?.includes("#english/card")) {
+      // 同步后标签缓存可能尚未建立，主动回忆标记本身足以识别七页卡。
+      const tagged = tags?.includes("#english/card") ?? false;
+      const recall = isCard && startsWithRecall(cards, tagged);
+      if (isCard && (recall || tagged)) {
         if (!this.pageCache.has(cards)) this.pageCache.set(cards, englishPages(cards) ?? null);
         slide.pages = this.pageCache.get(cards) ?? undefined;
+        if (recall && index === 0 && !slide.pages) slide.pages = [recallPreview(card)];
         const page = slide.pages?.[index];
         if (page) {
+          if (page.kind === "recall") metadata.remove();
           await renderEnglishPage(this.app, file, page, article, component);
           return slide;
         }
@@ -1068,8 +1082,9 @@ export class KnowledgeFlowView extends ItemView {
     this.skip.disabled = this.busy || !hasNextCard;
     this.original.disabled = this.busy || !this.note || !this.eligible(this.note);
     this.setButtonText(this.previous, hasPreviousCard ? "上一张" : english && first ? "目录" : "上一篇");
-    const quiz = slide?.pages?.[slide.index]?.kind === "quiz" || (management && slide?.index === 4 && hasNextCard);
-    this.setButtonText(this.next, quiz ? "核对答案" : hasNextCard ? "下一张" : this.queue ? "跳过" : "下一篇");
+    const kind = slide?.pages?.[slide.index]?.kind;
+    const quiz = kind === "quiz" || (management && slide?.index === 4 && hasNextCard);
+    this.setButtonText(this.next, kind === "recall" ? "看答案" : quiz ? "核对答案" : hasNextCard ? "下一张" : this.queue ? "跳过" : "下一篇");
     const forward = hasNextCard ? "上滑下一张" : this.queue ? "上滑跳过" : "上滑下一篇";
     const back = hasPreviousCard ? " · 下滑上一张" : first ? "" : " · 下滑上一篇";
     this.handle.setText(forward + back);
@@ -1087,6 +1102,10 @@ export class KnowledgeFlowView extends ItemView {
   private updatePath(file: TFile): void {
     const path = this.slide?.path;
     if (!path) return;
+    if (this.slide?.pages?.[this.slide.index]?.kind === "recall") {
+      path.setText("英语口语");
+      return;
+    }
     const group = groupOf(file.path);
     path.setText(group?.kind ? group.topic + "  /  " + group.kind :
       file.parent && !file.parent.isRoot() ? file.parent.path : "Vault 根目录");

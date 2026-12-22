@@ -9,10 +9,51 @@ export interface EnglishRow {
   details?: string;
 }
 export interface EnglishPage {
-  kind: typeof KINDS[number];
+  kind: typeof KINDS[number] | "recall";
   title: string;
   hint?: string;
   rows: EnglishRow[];
+  recall?: { prompts: RecallPrompt[]; selected: number };
+}
+interface RecallPrompt {
+  scene: string;
+  goal: string;
+  answer: string;
+}
+
+const RECALL = /^>\s*\[!question\]\s*主动回忆\s*$/i;
+
+export function startsWithRecall(cards: readonly Card[], tagged = false): boolean {
+  const first = cards[0]?.markdown ?? "";
+  if (!RECALL.test(first.split("\n", 1)[0] ?? "")) return false;
+  return tagged || /^>\s*\[!abstract\]/i.test(cards[1]?.markdown ?? "")
+    || /\*\*场景\s*\d+\*\*/.test(first);
+}
+
+// 场景编号指向「场景例句」，复用原句，接话练习只取回应。
+function recallPage(markdown: string, examples?: EnglishRow[]): EnglishPage | undefined {
+  const [heading, ...lines] = markdown.split("\n");
+  if (!heading || !RECALL.test(heading) || !lines.length || lines.length % 2) return;
+  const prompts: RecallPrompt[] = [];
+  for (let i = 0; i < lines.length; i += 2) {
+    const scene = /^>\s*-\s+\*\*场景\s*([1-9]\d*)\*\*[：:]\s*(.+)$/.exec(lines[i]!);
+    const goal = /^>\s*-\s+\*\*想表达\*\*[：:]\s*(.+)$/.exec(lines[i + 1]!);
+    if (!scene || !goal) return;
+    const example = examples?.[Number(scene[1]) - 1];
+    const response = example?.text.split(/\s+(?:B:|—)\s+/).pop();
+    const answer = response?.replace(/==|\*+|`/g, "").trim() ?? "";
+    if (examples && !answer) return;
+    // 中文提示即使被手动改入英文，也不能在回忆页显示出来。
+    if (/[a-zａ-ｚＡ-Ｚ]/i.test(scene[2]! + goal[1]!)) continue;
+    prompts.push({ scene: scene[2]!, goal: goal[1]!, answer });
+  }
+  if (!prompts.length) return;
+  return { kind: "recall", title: "主动回忆", rows: [], recall: { prompts, selected: 0 } };
+}
+
+// 后续章节格式不完整时，仍独立展示中文首屏，其余页按原始 Markdown 阅读。
+export function recallPreview(card: Card): EnglishPage {
+  return recallPage(card.markdown) ?? { kind: "recall", title: "主动回忆", rows: [] };
 }
 
 // 只识别模板约定的字段，字段内容仍交给 Obsidian 处理双链、强调和高亮。
@@ -52,7 +93,9 @@ function section(card: Card, index: number): EnglishPage | undefined {
       page.rows.push({ label: source[1]!, text: source[2]! });
       continue;
     }
-    const match = /^(?:- |\d+\. )\*\*(.+?)\*\*：\s*(.*)$/.exec(line);
+    const match = /^(?:- |\d+\. )\*\*(.+?)\*\*：\s*(.*)$/.exec(line)
+      // 旧笔记在结构标签后直接跟示例或括号说明，未写冒号。
+      ?? (kind === "structure" ? /^- \*\*(.+?)\*\*\s*((?:`|（).+)$/.exec(line) : null);
     if (!match) return;
     const row: EnglishRow = { label: match[1]!, text: match[2]! };
     if (kind === "compare") {
@@ -78,10 +121,16 @@ function section(card: Card, index: number): EnglishPage | undefined {
 
 /** 结构不完整时整篇走标准 Markdown 阅读，避免忽略模板外的文字。 */
 export function englishPages(cards: readonly Card[]): EnglishPage[] | undefined {
-  if (cards.length !== KINDS.length) return;
-  const pages = cards.map((card, i) => i ? section(card, i) : core(card.markdown));
+  const hasRecall = cards.length === KINDS.length + 1;
+  if (!hasRecall && cards.length !== KINDS.length) return;
+  const body = hasRecall ? cards.slice(1) : cards;
+  const pages = body.map((card, i) => i ? section(card, i) : core(card.markdown));
   if (!pages.every((page): page is EnglishPage => !!page)) return;
   if (pages[1]?.title !== "直觉与结构" || pages[3]?.title !== "场景例句"
     || pages[4]?.title !== "复习自测" || pages[5]?.title !== "答案与延伸") return;
-  return pages;
+  if (!hasRecall) return pages;
+  const recall = recallPage(cards[0]!.markdown, pages[3].rows);
+  if (!recall) return;
+  pages[0]!.recall = recall.recall;
+  return [recall, ...pages];
 }

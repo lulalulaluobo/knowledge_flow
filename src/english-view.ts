@@ -1,6 +1,44 @@
 import { Component, MarkdownRenderer, setIcon, type App, type TFile } from "obsidian";
 import type { EnglishPage } from "./english.ts";
 
+function renderRecall(article: HTMLElement, page: EnglishPage, component: Component) {
+  const top = article.createDiv({ cls: "kf-recall-top" });
+  top.createDiv({ cls: "kf-kicker", text: "主动回忆" });
+  const recall = page.recall;
+  if (!recall) {
+    article.createDiv({ cls: "kf-copy", text: "暂时没有可用的中文场景，请检查原文中的回忆提示。" });
+    return;
+  }
+  article.createEl("h1", { cls: "kf-heading", text: "换作你，会怎么说？" });
+  const body = article.createDiv({ attr: { "aria-live": "polite", "aria-atomic": "true" } });
+  const scene = body.createDiv({ cls: "kf-recall-scene" });
+  const quote = body.createDiv({ cls: "kf-quote" });
+  quote.createDiv({ cls: "kf-kicker", text: "你想表达" });
+  const goal = quote.createDiv({ cls: "kf-recall-goal" });
+  const update = () => {
+    const prompt = recall.prompts[recall.selected]!;
+    scene.setText(prompt.scene);
+    goal.setText(prompt.goal);
+  };
+  if (recall.prompts.length > 1) {
+    const change = top.createEl("button", { cls: "knowledge-flow-button kf-recall-switch", attr: { type: "button" } });
+    setIcon(change.createSpan({ cls: "knowledge-flow-button-icon", attr: { "aria-hidden": "true" } }), "repeat-2");
+    change.createSpan({ text: "换个场景" });
+    component.registerDomEvent(change, "click", () => {
+      recall.selected = (recall.selected + 1) % recall.prompts.length;
+      update();
+    });
+  }
+  update();
+}
+
+// 核心页可能已预加载，显示前按最新选中的场景填入答案。
+export function syncRecallAnswer(article: HTMLElement, page?: EnglishPage) {
+  if (page?.kind !== "core" || !page.recall) return;
+  const prompt = page.recall.prompts[page.recall.selected]!;
+  article.querySelector<HTMLElement>(".kf-recall-answer")?.setText(prompt.answer);
+}
+
 // 旧例句没有显式高亮时，只标记标题中可确认的英文片段，保留译文与链接。
 function markPhrase(el: HTMLElement, title: string): void {
   if (el.querySelector("mark, strong")) return;
@@ -24,6 +62,10 @@ function markPhrase(el: HTMLElement, title: string): void {
 export async function renderEnglishPage(app: App, file: TFile, page: EnglishPage, article: HTMLElement, component: Component): Promise<void> {
   article.addClass("kf-page");
   article.dataset.page = page.kind;
+  if (page.kind === "recall") {
+    renderRecall(article, page, component);
+    return;
+  }
   const field = async (parent: HTMLElement, cls: string, markdown: string) => {
     const el = parent.createDiv({ cls: "kf-field markdown-rendered " + cls });
     await MarkdownRenderer.render(app, markdown, el, file.path, component);
@@ -41,6 +83,12 @@ export async function renderEnglishPage(app: App, file: TFile, page: EnglishPage
   if (intro) {
     const [meaning, example] = page.rows;
     if (!meaning || !example) return;
+    if (page.recall) {
+      const answer = article.createDiv({ cls: "kf-recall-check" });
+      answer.createDiv({ cls: "kf-kicker", text: "刚才可以这样说" });
+      answer.createDiv({ cls: "kf-recall-answer kf-sentence" });
+      syncRecallAnswer(article, page);
+    }
     await field(article, "kf-meaning", meaning.label);
     if (meaning.text) await field(article, "kf-copy", meaning.text);
     const quote = article.createDiv({ cls: "kf-quote" });
