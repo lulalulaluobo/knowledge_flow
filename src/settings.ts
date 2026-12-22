@@ -1,4 +1,5 @@
 import { App, FuzzySuggestModal, Modal, PluginSettingTab, Setting, type TFolder } from "obsidian";
+import { DEFAULT_RETENTION } from "./fsrs.ts";
 import { librarySummary } from "./coverage.ts";
 import { parseTemplates } from "./cards.ts";
 import type KnowledgeFlowPlugin from "./main.ts";
@@ -92,6 +93,21 @@ export class KnowledgeFlowSettings extends PluginSettingTab {
       .setDesc("按一级、二级标题、顶格 callout 和分隔线把笔记拆成卡片，一屏一张。关闭后整篇显示。")
       .addToggle((toggle) => toggle.setValue(this.plugin.store.splitCards)
         .onChange((value) => this.plugin.setSplitCards(value)));
+    new Setting(containerEl).setName("智能复习 · FSRS-6").setHeading();
+    new Setting(containerEl)
+      .setName("目标记忆保留率")
+      .setDesc("希望在复习时仍能想起的比例。目标越高，复习越频繁。调整从下次自评生效，已有到期时间不变。")
+      .addDropdown(dropdown => {
+        for (let value = 80; value <= 97; value++) {
+          dropdown.addOption(String(value), value + (value === DEFAULT_RETENTION ? "%（默认）" : "%"));
+        }
+        dropdown.setValue(String(this.plugin.store.retention)).onChange(value => {
+          this.plugin.store.retention = Number(value);
+          this.plugin.store.changed();
+          this.plugin.flush();
+          for (const view of this.plugin.views) view.updateStudy();
+        });
+      });
     new Setting(containerEl).setName("自定义问答模板").setHeading();
     containerEl.createEl("p", {text: "每行一个模板，格式为 标签 | 名称 | 揭晓按钮 | 答案分隔行。在笔记属性 tags 中添加标签，用二级标题分题，答案前单独写一行分隔符（例如 ===）。避免使用拆卡分隔线 ---。"});
     const editor = containerEl.createEl("textarea", {cls: "kf-templates", attr: {rows:"4", "aria-label":"自定义问答模板"}});
@@ -160,6 +176,18 @@ export class KnowledgeFlowSettings extends PluginSettingTab {
         `曝光 ${stats?.impressions ?? 0} 次 · 有效阅读 ${stats?.effectiveVisits ?? 0} 次 · 累计 ${duration(stats?.activeSeconds ?? 0)}`,
       );
       const details = containerEl.createEl("dl", { cls: "knowledge-flow-note-details" });
+      const memory = stats?.fsrs?.current;
+      if (memory) {
+        for (const [label, value] of [
+          ["记忆稳定性", memory.stability.toFixed(2) + " 天"],
+          ["难度", memory.difficulty.toFixed(1) + " / 10"],
+          ["智能复习记录", memory.reviews + " 次 · 忘了 " + memory.misses + " 次"],
+        ] as const) {
+          const row = details.createDiv({ cls: "knowledge-flow-stat-row" });
+          row.createEl("dt", { cls: "knowledge-flow-stat-label", text: label });
+          row.createEl("dd", { text: value });
+        }
+      }
       for (const [label, timestamp] of [
         ["最近曝光", stats?.lastShownAt],
         ["最近有效阅读", stats?.lastReadAt],

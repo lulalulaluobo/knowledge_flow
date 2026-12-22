@@ -2,6 +2,7 @@ import { localDay, shiftLocalDays } from "./calendar.ts";
 import { DEFAULT_WEIGHTS, WEIGHT_KEYS, notePreference, validatedWeights, type NotePreference, type Weights } from "./preferences.ts";
 import { inSubtree } from "./reading-order.ts";
 import type { ReadingMode } from "./recommender.ts";
+import { DEFAULT_RETENTION, readSchedule, retentionPercent, type Schedule } from "./fsrs.ts";
 import { migrateReview } from "./review.ts";
 import { parseTemplates } from "./cards.ts";
 import { grades, positions, sameCard, type Grade, type Position } from "./study.ts";
@@ -13,6 +14,7 @@ interface Metrics {
 }
 
 export interface NoteStats extends Metrics {
+  fsrs?: Schedule;
   grade?: Grade;
   gradeDay?: string;
   baseLevel?: number;
@@ -29,7 +31,7 @@ export interface NoteRecord {
   daily: Record<string, Metrics>;
 }
 
-const VERSION = 2;
+const VERSION = 3;
 const emptyMetrics = (): Metrics => ({ impressions: 0, effectiveVisits: 0, activeSeconds: 0 });
 const emptyRecord = (): NoteRecord => ({
   stats: {
@@ -63,9 +65,10 @@ function noteRecord(value: unknown, daily: unknown, migrate: boolean): NoteRecor
   const record: NoteRecord = {
     stats: {
       ...metrics(stats),
+      ...(stats.fsrs != null ? { fsrs: readSchedule(stats.fsrs) } : {}),
       ...(typeof stats.grade === "string" && Object.prototype.hasOwnProperty.call(grades, stats.grade) ? {
         grade: stats.grade as Grade, gradeDay: String(stats.gradeDay),
-        baseLevel: Math.min(5, Math.floor(nonnegative(stats.baseLevel ?? 0))),
+        ...(stats.baseLevel != null ? { baseLevel: Math.min(5, Math.floor(nonnegative(stats.baseLevel))) } : {}),
       } : {}),
       lastShownAt: stats.lastShownAt == null ? null : nonnegative(stats.lastShownAt),
       lastReadAt: stats.lastReadAt == null ? null : nonnegative(stats.lastReadAt),
@@ -90,6 +93,7 @@ export class Store {
   mode: ReadingMode = "random";
   weights: Readonly<Weights> = { ...DEFAULT_WEIGHTS };
   splitCards = true;
+  retention = DEFAULT_RETENTION;
   history: Position[] = [];
   favorites: Position[] = [];
   templates = "study/qa | 自测 | 揭晓答案 | ===";
@@ -105,10 +109,10 @@ export class Store {
     if (value == null) return;
     try {
       const data = object(value);
-      if (data.schemaVersion !== undefined && data.schemaVersion !== 1 && data.schemaVersion !== VERSION) {
+      if (data.schemaVersion !== undefined && data.schemaVersion !== 1 && data.schemaVersion !== 2 && data.schemaVersion !== VERSION) {
         throw new Error("不支持的数据版本");
       }
-      const migrate = data.schemaVersion !== VERSION;
+      const migrate = data.schemaVersion === undefined || data.schemaVersion === 1;
       const settings = object(data.settings);
       const folders = settings.folders;
       if (!Array.isArray(folders) || folders.some((folder) => typeof folder !== "string")) {
@@ -130,6 +134,7 @@ export class Store {
       this.mode = settings.mode === "related" || settings.mode === "mixed" ? settings.mode : "random";
       this.weights = validatedWeights(settings.weights);
       this.splitCards = settings.splitCards !== false;
+      this.retention = retentionPercent(settings.retention);
       this.history = positions(data.history).slice(0, 100);
       this.favorites = positions(data.favorites);
       if (typeof settings.templates === "string") {
@@ -258,7 +263,7 @@ export class Store {
       }
       const snapshot = structuredClone({
         schemaVersion: VERSION,
-        settings: { folders: this.folders, mode: this.mode, weights: this.weights, splitCards: this.splitCards, templates: this.templates },
+        settings: { folders: this.folders, mode: this.mode, weights: this.weights, splitCards: this.splitCards, templates: this.templates, retention: this.retention },
         favorites: this.favorites, history: this.history,
         notes: Object.fromEntries([...this.notes].map(([path, record]) => [path, record.stats])),
         daily: Object.fromEntries([...this.notes].map(([path, record]) => [path, record.daily])),

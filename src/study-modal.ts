@@ -4,6 +4,8 @@ import type { Store } from "./store.ts";
 
 type Tab = "今日复习" | "收藏" | "历史" | "报告";
 export class StudyModal extends Modal {
+  private dueTimer?: number;
+
   constructor(app: App, private store: Store, private files: ReadonlySet<TFile>,
     private jump: (file: TFile, p?: Position) => void,
     private start: (queue: TFile[]) => void, private changed: () => void) {
@@ -16,7 +18,12 @@ export class StudyModal extends Modal {
     this.render("今日复习");
   }
 
+  onClose(): void {
+    window.clearTimeout(this.dueTimer);
+  }
+
   private render(tab: Tab): void {
+    window.clearTimeout(this.dueTimer);
     const root = this.contentEl;
     root.empty();
     const tabs = root.createDiv({ cls: "kf-tabs" });
@@ -47,7 +54,10 @@ export class StudyModal extends Modal {
       return line;
     };
     if (tab === "今日复习") {
-      const {due, done} = plan(this.files, this.store.notes, now);
+      const {due, done, upcoming} = plan(this.files, this.store.notes, now);
+      if (upcoming && upcoming - now <= 86_400_000) {
+        this.dueTimer = window.setTimeout(() => this.render("今日复习"), upcoming - now + 50);
+      }
       caption(`当前范围 · 今日已自评 ${done} 篇 · 待复习 ${due.length} 篇`);
       if (due.length) {
         const progress = list.createEl("progress");
@@ -62,7 +72,8 @@ export class StudyModal extends Modal {
         });
       } else {
         list.createEl("h3", {text: "暂时没有到期的笔记"});
-        caption("首次阅读满 5 秒后，次日进入复习。自评「忘了」的笔记将在 10 分钟后再次出现。");
+        if (upcoming) caption("下一篇将在 " + new Date(upcoming).toLocaleString() + " 到期。");
+        caption("首次阅读满 5 秒后，次日进入复习。选择「忘了」会在 10 分钟后再练。");
       }
       return;
     }
@@ -97,7 +108,7 @@ export class StudyModal extends Modal {
           bar.value = value;
           line.createSpan({text:value + " 篇"});
         }
-        summary.createEl("p", { cls:"kf-caption", text:"统计当前筛选范围。颜色越深，阅读篇数越多。点击日期查看详情。最近自评为「记住了」且达到第 3 级计为已掌握。" });
+        summary.createEl("p", { cls:"kf-caption", text:"统计当前筛选范围。颜色越深，阅读篇数越多。点击日期查看详情。最近自评为「记住了」且记忆稳定性达到 7 天计为已掌握。" });
       };
       draw(30);
       return;

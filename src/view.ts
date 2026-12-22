@@ -2,7 +2,7 @@ import { Component, ItemView, MarkdownRenderer, Menu, Notice, Platform, Scope, p
 import { FuzzySuggestModal } from "obsidian";
 import { groupOf, studyTitle, topicLibrary, topicRoot } from "./topics.ts";
 import { splitCards, parseTemplates, withAnswer, type Card } from "./cards.ts";
-import { gradeNote, grades, locate, position, sameCard, type Position, type Grade } from "./study.ts";
+import { gradeNote, grades, intervalLabel, previewGrade, locate, position, sameCard, type Position, type Grade } from "./study.ts";
 import { StudyModal } from "./study-modal.ts";
 import { englishPages, recallPreview, startsWithRecall, type EnglishPage } from "./english.ts";
 import { renderEnglishPage, syncRecallAnswer } from "./english-view.ts";
@@ -77,6 +77,7 @@ export class KnowledgeFlowView extends ItemView {
   private star!: HTMLButtonElement;
   private hub!: HTMLButtonElement;
   private ratings!: HTMLElement;
+  private refreshRatingsAt = 0;
   private queue?: TFile[];
   private exitReview!: HTMLButtonElement;
   private readonly lastIndex = new WeakMap<TFile, number>();
@@ -238,7 +239,9 @@ export class KnowledgeFlowView extends ItemView {
     });
     this.ratings = tools.createDiv({cls:"kf-ratings", attr:{"aria-label":"整篇记忆反馈", role:"group"}});
     for (const grade of Object.keys(grades) as Grade[]) {
-      const button = this.ratings.createEl("button", {text:grades[grade], attr:{"data-grade":grade, title:"整篇自评 · " + grades[grade]}});
+      const button = this.ratings.createEl("button", { attr: { "data-grade": grade } });
+      button.createSpan({ text: grades[grade] });
+      button.createSpan({ cls: "kf-interval" });
       listeners.registerDomEvent(button, "click", () => this.rate(grade));
     }
     this.exitReview = readerButton(tools, "退出今日复习", "x");
@@ -412,7 +415,7 @@ export class KnowledgeFlowView extends ItemView {
     for (const view of this.plugin.views) view.updateStudy();
   }
 
-  private updateStudy(): void {
+  updateStudy(): void {
     const store = this.plugin.store;
     const p = this.current;
     const active = !!p && store.favorites.some(other => sameCard(p, other));
@@ -425,8 +428,16 @@ export class KnowledgeFlowView extends ItemView {
     this.setButtonText(this.hub, this.queue ? "剩 " + this.queue.length : "学习");
     const stats = p && store.notes.get(p.path)?.stats;
     this.ratings.inert = this.busy || !this.ready;
+    const now = Date.now();
+    this.refreshRatingsAt = Math.min(now + 60_000, stats?.nextReviewAt && stats.nextReviewAt > now ? stats.nextReviewAt : Infinity);
     this.ratings.querySelectorAll("button").forEach(button => {
-      button.setAttribute("aria-pressed", String(stats?.grade === button.dataset.grade));
+      const grade = button.dataset.grade as Grade;
+      const { due } = previewGrade(stats, grade, now, store.retention);
+      const label = intervalLabel(due, now);
+      button.querySelector<HTMLElement>(".kf-interval")!.setText(label);
+      button.setAttribute("aria-pressed", String(stats?.grade === grade));
+      button.setAttribute("aria-label", grades[grade] + "，" + label + "后复习");
+      button.title = "整篇自评 · " + grades[grade] + " · 下次复习 " + new Date(due).toLocaleString();
     });
   }
 
@@ -454,7 +465,7 @@ export class KnowledgeFlowView extends ItemView {
     const file = this.note;
     if (!this.ready || !file || this.busy || !this.eligible(file)) return;
     const stats = this.plugin.store.record(file.path).stats;
-    gradeNote(stats, grade, Date.now());
+    gradeNote(stats, grade, Date.now(), this.plugin.store.retention);
     this.plugin.store.changed();
     this.saveStudy();
     for (const view of this.plugin.views) view.invalidateQueue();
@@ -632,6 +643,7 @@ export class KnowledgeFlowView extends ItemView {
     const visible = allow && this.doc.visibilityState === "visible" && this.doc.hasFocus()
       && this.reader.getClientRects().length > 0 && !this.doc.activeElement?.closest(".modal-container");
     if (visible && this.eligible(this.note)) {
+      if (wall >= this.refreshRatingsAt) this.updateStudy();
       if (this.current && this.plugin.store.history[0] !== this.current) this.plugin.store.visit(this.current);
       if (!this.session) {
         this.order.markShown(this.note);

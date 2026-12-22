@@ -51,33 +51,40 @@ test("最近阅读保留 100 篇，损坏的阅读位置禁止覆盖写入", () 
   assert.equal(s.readOnly, true);
 });
 
-test("不同日期记住延长至 30 天，同日改评、重载不重复升级", async () => {
+test("连续记住逐步延长，改评和重载不会重复计分，忘后再练保留记忆状态", async () => {
   let saved: unknown;
   const s = new Store(async data => { saved = data; });
   const stats = s.record("a").stats;
   let time = now;
-  for (const gap of [1,3,7,14,30,30]) {
+  for (const gap of [2, 11, 46, 163]) {
     gradeNote(stats, "good", time);
-    gradeNote(stats, "good", time);
+    gradeNote(stats, "good", time + 5000);
     assert.equal(stats.nextReviewAt, shiftLocalDays(time, gap));
     time = stats.nextReviewAt!;
   }
+  const before = structuredClone(stats.fsrs!.current);
+  assert.equal(before.reviews, 4);
   gradeNote(stats, "hard", time);
-  assert.equal(stats.reviewLevel, 4);
-  assert.equal(stats.nextReviewAt, shiftLocalDays(time, 1));
+  assert.ok(stats.nextReviewAt! > shiftLocalDays(time, 1));
   s.changed();
   await s.flush();
   const reopened = make();
   reopened.load(saved);
   const restored = reopened.record("a").stats;
+  assert.deepEqual(restored.fsrs, stats.fsrs);
   gradeNote(restored, "again", time);
   assert.equal(restored.nextReviewAt, time + 600000);
-  assert.equal(restored.reviewLevel, 0);
+  assert.deepEqual(restored.fsrs!.before, before);
+  assert.equal(restored.fsrs!.current.reviews, 5);
+  assert.equal(restored.fsrs!.current.misses, 1);
   gradeNote(restored, "good", time);
-  assert.equal(restored.reviewLevel, 5);
+  assert.equal(restored.fsrs!.current.misses, 0);
+  assert.equal(restored.fsrs!.current.reviews, 5);
   gradeNote(restored, "again", time);
+  assert.equal(restored.fsrs!.current.stability, 4.71604395);
   gradeNote(restored, "good", time + 600000);
-  assert.equal(restored.reviewLevel, 1);
+  assert.equal(restored.fsrs!.current.reviews, 6);
+  assert.equal(restored.nextReviewAt, shiftLocalDays(time + 600000, 5));
 });
 
 test("到期队列按时间排序、遵循筛选，忘了十分钟后回队且停留不自动消除", () => {

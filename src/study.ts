@@ -1,6 +1,7 @@
 import { localDay, shiftLocalDays } from "./calendar.ts";
 import type { Card } from "./cards.ts";
 import type { NoteRecord, NoteStats } from "./store.ts";
+import { DEFAULT_RETENTION, fsrsInterval, nextMemory, type ReviewState } from "./fsrs.ts";
 import { reviewInterval } from "./review.ts";
 
 export const grades = { again: "忘了", hard: "模糊", good: "记住了" } as const;
@@ -56,32 +57,87 @@ export function locate(cards: readonly Card[], p: Position): number {
   return found < 0 ? Math.min(p.index, cards.length - 1) : found;
 }
 
-export function gradeNote(stats: NoteStats, grade: Grade, now: number): void {
-  const day = localDay(now);
-  // 当天反复点击不会累加等级。允许修改当天的自评。
-  if (stats.gradeDay !== day || (stats.grade === "again" && (stats.nextReviewAt ?? 0) <= now)) {
-    stats.baseLevel = stats.grade ? stats.reviewLevel : 0;
+const RETRY_MS = 10 * 60_000;
+const DAY = 86_400_000;
+
+// 用本地时钟计算完整天数，夏令时切换不会把次日同一时刻当成短时再学。
+function elapsedDays(start: number, end: number): number {
+  const clock = (time: number) => time - new Date(time).getTimezoneOffset() * 60_000;
+  return Math.max(0, Math.floor((clock(end) - clock(start)) / DAY));
+}
+
+// 旧数据只记录了最近一次自评。用旧间隔估算稳定性，不虚构评分次数。
+function legacyMemory(stats: NoteStats): ReviewState | null {
+  if (!stats.grade || stats.nextReviewAt == null) return null;
+  const memory = nextMemory(null, stats.grade, 0);
+  const gap = reviewInterval(stats.reviewLevel);
+  const reviewedAt = stats.grade === "again" ? stats.nextReviewAt - RETRY_MS
+    : shiftLocalDays(stats.nextReviewAt, stats.grade === "hard" ? -1 : -gap);
+  return {
+    ...memory, stability: stats.grade === "again" ? memory.stability : gap,
+    reviewedAt: Math.max(0, reviewedAt), reviews: 0, misses: 0,
+  };
+}
+
+// 预览与保存共用计算路径。未到期时当天改评，替换本轮结果；十分钟后再练则新开一轮。
+export function previewGrade(stats: NoteStats | undefined, grade: Grade, now: number, target = DEFAULT_RETENTION) {
+  const previous = stats?.fsrs;
+  const due = stats?.nextReviewAt;
+  const correcting = due != null && now < due && (stats?.gradeDay === localDay(now) || stats?.grade === "again");
+  if (correcting && previous && grade === stats.grade) return { fsrs: previous, due };
+  let before = previous?.current ?? null;
+  if (correcting && previous) {
+    before = previous.before;
+  } else if (!previous && stats?.grade) {
+    if (!correcting) before = legacyMemory(stats);
+    else if (stats.baseLevel) {
+      // 升级当天改评只能恢复旧版保留的评级前等级。
+      before = legacyMemory({ ...stats, grade: "good", reviewLevel: stats.baseLevel, nextReviewAt: now });
+    }
   }
-  const base = stats.baseLevel ?? 0;
-  stats.reviewLevel = grade === "again" ? 0 : grade === "hard" ? Math.max(0, base - 1) : Math.min(5, base + 1);
-  stats.gradeDay = stats.lastReviewDay = day;
+  const memory = nextMemory(before, grade, before ? elapsedDays(before.reviewedAt, now) : 0);
+  const current: ReviewState = {
+    ...memory, reviewedAt: now, reviews: (before?.reviews ?? 0) + 1,
+    misses: (before?.misses ?? 0) + Number(grade === "again"),
+  };
+  return {
+    fsrs: { before, current },
+    due: grade === "again" ? now + RETRY_MS : shiftLocalDays(now, fsrsInterval(memory, target)),
+  };
+}
+
+export function gradeNote(stats: NoteStats, grade: Grade, now: number, target = DEFAULT_RETENTION): void {
+  const { fsrs, due } = previewGrade(stats, grade, now, target);
+  stats.fsrs = fsrs;
+  stats.gradeDay = stats.lastReviewDay = localDay(now);
   stats.grade = grade;
-  stats.nextReviewAt = grade === "again" ? now + 600000 :
-    shiftLocalDays(now, grade === "hard" ? 1 : reviewInterval(stats.reviewLevel));
+  stats.nextReviewAt = due;
+  delete stats.baseLevel;
+}
+
+export function intervalLabel(due: number, now: number): string {
+  const minutes = Math.max(1, Math.ceil((due - now) / 60_000));
+  if (minutes < 60) return minutes + " 分钟";
+  if (minutes < 23 * 60) return Math.ceil(minutes / 60) + " 小时";
+  return Math.max(1, Math.round(minutes / 1440)) + " 天";
 }
 
 export function plan<T extends {path: string}>(files: Iterable<T>, notes: Map<string, NoteRecord>, now: number) {
   const due: T[] = [];
   let done = 0;
+  let upcoming: number | undefined;
   const today = localDay(now);
   for (const file of files) {
     const stats = notes.get(file.path)?.stats;
     if (!stats) continue;
     if (stats.nextReviewAt != null && stats.nextReviewAt <= now) due.push(file);
-    else if (stats.gradeDay === today) done++;
+    else {
+      if (stats.gradeDay === today) done++;
+      if (stats.nextReviewAt != null && (upcoming == null || stats.nextReviewAt < upcoming)) upcoming = stats.nextReviewAt;
+    }
   }
   due.sort((a, b) => notes.get(a.path)!.stats.nextReviewAt! - notes.get(b.path)!.stats.nextReviewAt!);
-  return { due, done };
+  return { due, done, upcoming };
 }
 
 export function report(files: Iterable<{path: string}>, notes: Map<string, NoteRecord>, now: number, count: number) {
@@ -96,7 +152,7 @@ export function report(files: Iterable<{path: string}>, notes: Map<string, NoteR
     const stats = record?.stats;
     if (!stats?.grade) levels.未自评++;
     else if (stats.grade !== "good") levels.需巩固++;
-    else if (stats.reviewLevel >= 3) levels.已掌握++;
+    else if (stats.fsrs ? stats.fsrs.current.stability >= 7 : stats.reviewLevel >= 3) levels.已掌握++;
     else levels.学习中++;
     if (!record) continue;
     let read = false;
